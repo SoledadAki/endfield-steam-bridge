@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace EndfieldSteamBridge
@@ -118,12 +119,31 @@ namespace EndfieldSteamBridge
             uint h = app; h ^= h >> 16; h *= 0x85EBCA6B; h ^= h >> 13; h *= 0xC2B2AE35; h ^= h >> 16;
             return Path.Combine(steam, "appcache", "appinfo", "appinfo_" + (h & 0xFF).ToString("x2") + ".vdf");
         }
+        // Steam 不公开分片的文件名和 app 到分片的映射，所以先列出算出来的名字，再扫描目录里所有 appinfo_*.vdf。
+        public static List<string> AppInfoShards(string steam)
+        {
+            var files = new List<string>();
+            string dir = Path.Combine(steam, "appcache", "appinfo");
+            if (!Directory.Exists(dir)) return files;
+            string preferred = AppInfoShard(steam, App.AppId);
+            if (File.Exists(preferred)) files.Add(preferred);
+            try
+            {
+                files.AddRange(Directory.EnumerateFiles(dir, "appinfo_*.vdf")
+                    .Where(p => !string.Equals(Path.GetFullPath(p), Path.GetFullPath(preferred), StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(File.GetLastWriteTimeUtc));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return files;
+        }
         public static Metadata ReadAppInfoShard(string file)
         {
             using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var r = new BinaryReader(stream, Encoding.UTF8))
             {
-                if (r.ReadUInt32() != 0x0756442A) throw new InvalidDataException("暂不支持此 Steam 元数据版本，请更新工具。");
+                uint magic = r.ReadUInt32();
+                if ((magic >> 8) != 0x075644 || (magic & 0xFF) < 42) throw new InvalidDataException("暂不支持此 Steam 元数据版本（" + (magic & 0xFF) + "），请更新工具。");
                 r.ReadUInt32(); r.ReadUInt32(); r.ReadUInt32(); // universe, shard index, shard count
                 uint apps = r.ReadUInt32(), indexSize = r.ReadUInt32(), strings = r.ReadUInt32(), tableSize = r.ReadUInt32();
                 r.ReadUInt32(); r.ReadUInt32(); r.ReadUInt32(); // data size, index CRC, header CRC

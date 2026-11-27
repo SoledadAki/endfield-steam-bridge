@@ -44,11 +44,25 @@ namespace EndfieldSteamBridge
         public static Metadata ReadAppInfo(string steam)
         {
             string file = Path.Combine(steam, "appcache", "appinfo.vdf");
-            string shard = KeyValues.AppInfoShard(steam, App.AppId);
-            // After switching Steam between stable and beta the other format's cache stays behind; read the newer one.
-            bool useShard = File.Exists(shard) && (!File.Exists(file) || File.GetLastWriteTimeUtc(shard) > File.GetLastWriteTimeUtc(file));
-            try { return useShard ? KeyValues.ReadAppInfoShard(shard) : KeyValues.ReadAppInfo(file); }
-            catch (FileNotFoundException error) { throw new FileNotFoundException(error.Message + "\n\n" + AppInfoDiagnostics(steam), file, error); }
+            var shards = KeyValues.AppInfoShards(steam); // 分片文件名不可靠，逐个尝试
+            var sources = new List<string>(shards);
+            if (File.Exists(file))
+            {
+                // After switching Steam between stable and beta the other format's cache stays behind; read the newer one.
+                DateTime shardTime = shards.Count == 0 ? DateTime.MinValue : File.GetLastWriteTimeUtc(shards[0]);
+                if (shardTime > File.GetLastWriteTimeUtc(file)) sources.Add(null); else sources.Insert(0, null);
+            }
+            var errors = new List<Exception>();
+            foreach (string source in sources)
+            {
+                try { return source == null ? KeyValues.ReadAppInfo(file) : KeyValues.ReadAppInfoShard(source); }
+                catch (FileNotFoundException error) { errors.Add(error); }
+                catch (InvalidDataException error) { errors.Add(error); }
+            }
+            var missing = errors.OfType<FileNotFoundException>().FirstOrDefault();
+            string message = missing != null ? missing.Message : errors.Count > 0 ? errors[0].Message
+                : "Steam 尚未生成游戏元数据缓存：" + file + "。请在 Steam 中打开终末地的库页面，完全退出 Steam 后重新打开，再重试。";
+            throw new FileNotFoundException(message + "\n\n" + AppInfoDiagnostics(steam), file, missing ?? (errors.Count > 0 ? errors[0] : null));
         }
         // Lets a screenshot of the error show why the cache is missing.
         internal static string AppInfoDiagnostics(string steam)
@@ -56,6 +70,13 @@ namespace EndfieldSteamBridge
             string cache = Path.Combine(steam, "appcache"), listing;
             try { listing = Directory.Exists(cache) ? String.Join("、", Directory.GetFileSystemEntries(cache).Select(Path.GetFileName).Take(12)) : "目录不存在"; }
             catch (Exception error) { listing = "无法读取（" + error.Message + "）"; }
+            string shardDir = Path.Combine(cache, "appinfo"), shards;
+            try
+            {
+                string[] files = Directory.Exists(shardDir) ? Directory.GetFiles(shardDir, "appinfo_*.vdf") : new string[0];
+                shards = files.Length + " 个分片" + (files.Length == 0 ? "" : "（" + string.Join("、", files.Take(6).Select(Path.GetFileName)) + "）");
+            }
+            catch (Exception error) { shards = "无法读取（" + error.Message + "）"; }
             var registered = new List<string>();
             using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
                 if (key != null) registered.Add("SteamPath=" + key.GetValue("SteamPath"));
@@ -64,6 +85,7 @@ namespace EndfieldSteamBridge
                 using (var key = root.OpenSubKey(@"SOFTWARE\Valve\Steam"))
                     if (key != null && key.GetValue("InstallPath") != null) registered.Add("InstallPath=" + key.GetValue("InstallPath"));
             return "诊断信息：appcache 内容：" + (listing.Length == 0 ? "空" : listing) +
+                "；appinfo 目录：" + (Directory.Exists(cache) ? shards : "无 appcache") +
                 "；Steam 测试版：" + (File.Exists(Path.Combine(steam, "package", "beta")) ? "是" : "否") +
                 "；注册表：" + (registered.Count == 0 ? "无" : String.Join("，", registered.Distinct()));
         }

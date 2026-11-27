@@ -146,18 +146,23 @@ namespace EndfieldSteamBridge
                     Check(noCache != null && noCache.Contains("appcache 内容：目录不存在") && noCache.Contains("Steam 测试版：否"), "missing appinfo error explains the Steam cache state");
                     string beta = Path.Combine(root, "beta-steam"), shard = KeyValues.AppInfoShard(beta, App.AppId);
                     Directory.CreateDirectory(Path.GetDirectoryName(shard));
-                    WriteShard(shard, new Dictionary<string, object> { { "appinfo", new Dictionary<string, object> {
+                    var shardRoot = new Dictionary<string, object> { { "appinfo", new Dictionary<string, object> {
                         { "config", new Dictionary<string, object> { { "launch", new Dictionary<string, object> { { "0", new Dictionary<string, object> { { "executable", "Endfield.exe" } } } } } } },
                         { "depots", new Dictionary<string, object> { { "4732691", new Dictionary<string, object> { { "manifests", new Dictionary<string, object> { { "public", new Dictionary<string, object> { { "gid", "8812" } } } } } } },
-                            { "branches", new Dictionary<string, object> { { "public", new Dictionary<string, object> { { "buildid", "26643802" } } } } } } } } } });
+                            { "branches", new Dictionary<string, object> { { "public", new Dictionary<string, object> { { "buildid", "26643802" } } } } } } } } } };
+                    WriteShard(shard, shardRoot);
                     var sharded = Detection.ReadAppInfo(beta);
                     Check(shard.EndsWith(@"appcache\appinfo\appinfo_25.vdf") && sharded.Build == "26643802" && sharded.Executable == "Endfield.exe" && sharded.Depots["4732691"] == "8812", "Steam beta's sharded appinfo cache is read");
+                    Check(Detection.AppInfoDiagnostics(beta).Contains("1 个分片"), "diagnostics list the appinfo shards");
+                    string renamed = Path.Combine(root, "renamed-steam"), oddShard = Path.Combine(renamed, "appcache", "appinfo", "appinfo_9f.vdf");
+                    Directory.CreateDirectory(Path.GetDirectoryName(oddShard));
+                    WriteShard(oddShard, shardRoot);
+                    Check(Detection.ReadAppInfo(renamed).Build == "26643802", "shard with an unexpected name is found by scanning the cache");
                     string stale = Path.Combine(beta, "appcache", "appinfo.vdf"); File.WriteAllText(stale, "stale cache");
                     File.SetLastWriteTimeUtc(stale, File.GetLastWriteTimeUtc(shard).AddDays(-1));
                     Check(Detection.ReadAppInfo(beta).Build == "26643802", "newer appinfo shard wins over a stale appinfo.vdf");
                     File.SetLastWriteTimeUtc(stale, File.GetLastWriteTimeUtc(shard).AddDays(1));
-                    bool readFile = false; try { Detection.ReadAppInfo(beta); } catch (InvalidDataException) { readFile = true; }
-                    Check(readFile, "newer appinfo.vdf wins over stale shards");
+                    Check(Detection.ReadAppInfo(beta).Build == "26643802", "unreadable newer appinfo.vdf falls back to the shard cache");
                     string watch = InstallService.WatchTaskXml(@"C:\Bridge & Tools\EndfieldSteamBridge.exe", root);
                     Check(watch.Contains("<LogonTrigger>") && watch.Contains("<Arguments>--watch</Arguments>") && watch.Contains("Bridge &amp; Tools") && watch.Contains("<RunLevel>HighestAvailable</RunLevel>"), "update watcher starts at logon with the helper's privileges");
                     string partial = Path.Combine(steam, "steamapps", "downloading", "4732690", "international.pak");
