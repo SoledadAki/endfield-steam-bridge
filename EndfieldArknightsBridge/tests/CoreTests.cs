@@ -174,6 +174,14 @@ namespace EndfieldSteamBridge
                     Check(Detection.ReadAppInfo(beta).Build == "26643802", "unreadable newer appinfo.vdf falls back to the shard cache");
                     string watch = InstallService.WatchTaskXml(@"C:\Bridge & Tools\EndfieldSteamBridge.exe", root);
                     Check(watch.Contains("<LogonTrigger>") && watch.Contains("<Arguments>--watch</Arguments>") && watch.Contains("Bridge &amp; Tools") && watch.Contains("<RunLevel>HighestAvailable</RunLevel>"), "update watcher starts at logon with the helper's privileges");
+                    Check(watch.Contains("<Priority>4</Priority>") && InstallService.AssistantTaskXml(@"C:\Bridge\EndfieldSteamBridge.exe", root).Contains("<Priority>4</Priority>"), "scheduled tasks run at normal priority, not Task Scheduler's below-normal default");
+                    using (var self = System.Diagnostics.Process.GetCurrentProcess())
+                    {
+                        self.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal;
+                        BridgeRuntime.RestoreNormalPriority();
+                        self.Refresh();
+                        Check(self.PriorityClass == System.Diagnostics.ProcessPriorityClass.Normal, "helper restores normal priority so the launcher and game inherit it");
+                    }
                     string partial = Path.Combine(steam, "steamapps", "downloading", "4732690", "international.pak");
                     Directory.CreateDirectory(Path.GetDirectoryName(partial)); File.WriteAllText(partial, "partial");
                     File.WriteAllText(Path.Combine(steam, "steamapps", "downloading", "state_4732690_4732691.patch"), "patch");

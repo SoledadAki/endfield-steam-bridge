@@ -83,9 +83,34 @@ internal static class BridgeRuntime
     }
     public static int RunAssist()
     {
+        RestoreNormalPriority();
         Config = App.Load<RuntimeConfig>(App.ConfigPath);
         return Assist();
     }
+    // Task Scheduler starts actions at priority 7: below-normal CPU, low I/O and
+    // memory priority. The launcher and game inherit it from this helper, which
+    // made the game stutter compared with the official launcher. Tasks registered
+    // by older versions lack <Priority>, so reset it here as well.
+    internal static void RestoreNormalPriority()
+    {
+        try
+        {
+            using (var self = Process.GetCurrentProcess())
+            {
+                var before = self.PriorityClass;
+                if (before == ProcessPriorityClass.BelowNormal || before == ProcessPriorityClass.Idle) self.PriorityClass = ProcessPriorityClass.Normal;
+                int memory = 5, io = 2; // MEMORY_PRIORITY_NORMAL, IoPriorityNormal
+                SetProcessInformation(self.Handle, 0, ref memory, 4);
+                NtSetInformationProcess(self.Handle, 33, ref io, 4);
+                if (before != self.PriorityClass) Log("launch", "辅助程序优先级 " + before + " → " + self.PriorityClass + "。");
+            }
+        }
+        catch (Exception error) { Log("launch", "无法调整辅助程序优先级：" + error.Message); }
+    }
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref int info, int size);
+    [DllImport("ntdll.dll")]
+    private static extern int NtSetInformationProcess(IntPtr process, int infoClass, ref int info, int size);
     private static int DelegateLaunch()
     {
         Request request;
