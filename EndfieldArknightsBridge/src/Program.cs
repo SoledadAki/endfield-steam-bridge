@@ -29,22 +29,22 @@ namespace EndfieldSteamBridge
             Application.SetCompatibleTextRenderingDefault(false);
 #if BRIDGE_FRONTEND
             try { return BridgeRuntime.Run(); }
-            catch (Exception error) { MessageBox.Show(error.Message, "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+            catch (Exception error) { MessageBox.Show(App.UserMessage(error), "游戏启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
 #else
-            if ((args.Length == 2 || args.Length == 3) && (args[0] == "--enable" || args[0] == "--restore"))
+            if ((args.Length == 2 || args.Length == 3 || (args.Length == 4 && args[0] == "--enable")) && (args[0] == "--enable" || args[0] == "--restore"))
             {
                 try
                 {
                     Action<string> progress = message => App.Save(args[1], new { success = false, message = message });
-                    if (args[0] == "--enable") InstallService.Enable(Detection.Scan(null, null, args.Length == 3 ? args[2] : null), progress); else InstallService.Restore(progress);
+                    if (args[0] == "--enable") InstallService.Enable(Detection.Scan(null, null, args.Length >= 3 ? args[2] : null, args.Length == 4 ? args[3] : null), progress); else InstallService.Restore(progress);
                     App.Save(args[1], new { success = true, message = "completed" }); return 0;
                 }
-                catch (Exception e) { MessageBox.Show(e.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Error); App.Save(args[1], new { success = false, message = "操作未完成，错误已在窗口显示。" }); return 1; }
+                catch (Exception e) { MessageBox.Show(App.UserMessage(e), "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Error); App.Save(args[1], new { success = false, message = "操作未完成，错误已在窗口显示。" }); return 1; }
             }
             try
             {
                 if (args.Length == 2 && args[0] == "--probe") { App.Save(args[1], SteamAccount.Probe(Detection.FindSteam())); return 0; }
-                if ((args.Length == 2 || args.Length == 3) && args[0] == "--diagnose") { App.Save(args[1], Detection.Scan(null, null, args.Length == 3 ? args[2] : null)); return 0; }
+                if (args.Length >= 2 && args.Length <= 4 && args[0] == "--diagnose") { App.Save(args[1], Detection.Scan(null, null, args.Length >= 3 ? args[2] : null, args.Length == 4 ? args[3] : null)); return 0; }
                 if (args.Length == 2 && args[0] == "--metadata") { App.Save(args[1], Detection.ReadAppInfo(Detection.FindSteam())); return 0; }
                 if (args.Length == 1 && args[0] == "--assist") return BridgeRuntime.RunAssist();
                 if (args.Length == 1 && args[0] == "--watch") return InstallService.Watch();
@@ -53,7 +53,7 @@ namespace EndfieldSteamBridge
                     var config = App.Load<RuntimeConfig>(App.ConfigPath);
                     if (String.IsNullOrEmpty(config.ArknightsGame))
                     {
-                        var scan = Detection.Scan(null, null, config.ChannelId);
+                        var scan = Detection.Scan(null, null, config.ChannelId, config.ArknightsChannelId);
                         config.ArknightsLauncher = scan.ArknightsLauncher; config.ArknightsGame = scan.ArknightsGame;
                     }
                     using (var picker = new GameSelectionForm(config)) picker.SavePreview(args[1]);
@@ -73,7 +73,7 @@ namespace EndfieldSteamBridge
                 }
                 return 0;
             }
-            catch (Exception e) { MessageBox.Show(e.Message, "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+            catch (Exception e) { MessageBox.Show(App.UserMessage(e), "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
 #endif
         }
     }

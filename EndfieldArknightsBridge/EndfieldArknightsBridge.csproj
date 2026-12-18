@@ -32,7 +32,6 @@
   <Target Name="BuildBridgeFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveReferences">
     <MakeDir Directories="obj\$(Configuration)" />
     <ItemGroup>
-      <FrontendResource Include="assets\background.png"><LogicalName>EndfieldSteamBridge.Background</LogicalName></FrontendResource>
       <FrontendResource Include="assets\endfield.png"><LogicalName>EndfieldSteamBridge.EndfieldArt</LogicalName></FrontendResource>
       <FrontendResource Include="assets\arknights.png"><LogicalName>EndfieldSteamBridge.ArknightsArt</LogicalName></FrontendResource>
       <FrontendResource Include="LICENSE"><LogicalName>EndfieldSteamBridge.License</LogicalName></FrontendResource>

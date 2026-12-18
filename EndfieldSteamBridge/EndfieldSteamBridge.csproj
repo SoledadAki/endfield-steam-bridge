@@ -30,7 +30,6 @@
   <Target Name="BuildBridgeFrontend" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveReferences">
     <MakeDir Directories="obj\$(Configuration)" />
     <ItemGroup>
-      <FrontendResource Include="assets\background.png"><LogicalName>EndfieldSteamBridge.Background</LogicalName></FrontendResource>
       <FrontendResource Include="LICENSE"><LogicalName>EndfieldSteamBridge.License</LogicalName></FrontendResource>
     </ItemGroup>
     <Csc NoConfig="true" Sources="@(Compile)" References="@(ReferencePath)" Resources="@(FrontendResource)" OutputAssembly="$(BridgeFrontendPath)" TargetType="winexe" Platform="x64" Optimize="true" CodePage="65001" DefineConstants="BRIDGE_FRONTEND;$(DefineConstants)" Win32Manifest="bridge.manifest" Win32Icon="assets\EndfieldSteamBridge.ico" />

@@ -18,7 +18,7 @@ namespace EndfieldSteamBridge
             // Runtime configs written before server selection always used the official server.
             if (String.IsNullOrEmpty(id) || id == Official.Id) return Official;
             if (id == Bilibili.Id) return Bilibili;
-            throw new InvalidDataException("不支持的服务器类型：" + id);
+            throw App.WithHint(new InvalidDataException("不支持的服务器类型：" + id), "请重新选择区服。");
         }
         public override string ToString() { return Name; }
         public static bool HasMarker(string path, string marker)
@@ -28,9 +28,26 @@ namespace EndfieldSteamBridge
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 if (stream.Length > 32 * 1024 * 1024) return false;
-                byte[] data = new byte[(int)stream.Length]; int position = 0, read;
-                while (position < data.Length && (read = stream.Read(data, position, data.Length - position)) > 0) position += read;
-                return Encoding.ASCII.GetString(data, 0, position).Contains(marker);
+                if (String.IsNullOrEmpty(marker)) return false;
+                // Retain the partial match across reads, without decoding the whole executable.
+                var needle = Encoding.ASCII.GetBytes(marker);
+                var buffer = new byte[32768 + needle.Length];
+                int carry = 0, read;
+                while ((read = stream.Read(buffer, carry, 32768)) > 0)
+                {
+                    int count = carry + read;
+                    for (int i = 0; i <= count - needle.Length; i++)
+                    {
+                        i = Array.IndexOf(buffer, needle[0], i, count - needle.Length - i + 1);
+                        if (i < 0) break;
+                        int j = 1;
+                        while (j < needle.Length && buffer[i + j] == needle[j]) j++;
+                        if (j == needle.Length) return true;
+                    }
+                    carry = Math.Min(marker.Length - 1, count);
+                    Buffer.BlockCopy(buffer, count - carry, buffer, 0, carry);
+                }
+                return false;
             }
         }
         public static string IdentifyLauncher(string path)

@@ -181,7 +181,7 @@ namespace EndfieldSteamBridge
                 await Task.Run(() => operation(report));
                 outcome = done ?? last; succeeded = true;
             }
-            catch (Exception e) { outcome = e.Message; MessageBox.Show(this, e.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+            catch (Exception e) { outcome = App.UserMessage(e); MessageBox.Show(this, outcome, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Information); }
             finally
             {
                 if (current == null) current = new DetectionResult();

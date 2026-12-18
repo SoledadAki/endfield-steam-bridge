@@ -29,9 +29,9 @@ namespace EndfieldSteamBridge
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             bool ready;
-            Detection.ClientStatus(config.Launcher, config.Game, GameChannel.Official.Id, out ready);
-            var endfield = new GameButton(false, endfieldArt, ready) { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 9, 0) };
-            var arknights = new GameButton(true, arknightsArt, Detection.ArknightsReady(config.ArknightsLauncher, config.ArknightsGame)) { Dock = DockStyle.Fill, Margin = new Padding(9, 0, 0, 0) };
+            Detection.ClientStatus(config.Launcher, config.Game, config.ChannelId, out ready);
+            var endfield = new GameButton(false, endfieldArt, ready, config.ChannelId) { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 9, 0) };
+            var arknights = new GameButton(true, arknightsArt, Detection.ArknightsReady(config.ArknightsLauncher, config.ArknightsGame, config.ArknightsChannelId), config.ArknightsChannelId) { Dock = DockStyle.Fill, Margin = new Padding(9, 0, 0, 0) };
             endfield.Click += delegate { Choose("endfield"); };
             arknights.Click += delegate { Choose("arknights"); };
             layout.Controls.Add(endfield, 0, 0); layout.Controls.Add(arknights, 1, 0);
@@ -98,8 +98,10 @@ namespace EndfieldSteamBridge
             private readonly bool arknights, ready;
             private readonly Image art;
             private bool hover;
-            internal GameButton(bool isArknights, Image image, bool available)
+            private readonly string server;
+            internal GameButton(bool isArknights, Image image, bool available, string channelId)
             {
+                server = GameChannel.Get(channelId) == GameChannel.Bilibili ? "B 服" : "官服";
                 arknights = isArknights; art = image; ready = available;
                 AccessibleName = Text = isArknights ? "启动明日方舟" : "启动明日方舟：终末地";
                 Enabled = available; Cursor = available ? Cursors.Hand : Cursors.Default;
@@ -130,7 +132,7 @@ namespace EndfieldSteamBridge
                     using(var text = new SolidBrush(Color.White))
                     using(var small = new Font("Microsoft YaHei UI",13,FontStyle.Regular,GraphicsUnit.Pixel))
                     using(var title = new Font("Microsoft YaHei UI",36,FontStyle.Bold,GraphicsUnit.Pixel)) {
-                        g.DrawString("官服",small,text,36,28);
+                        g.DrawString(server,small,text,36,28);
                         if(!arknights) g.DrawString("明日方舟",small,text,29,422);
                         g.DrawString(arknights ? "明日方舟" : "终末地",title,text,24,444);
                     }

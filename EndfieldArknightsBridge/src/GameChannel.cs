@@ -9,15 +9,8 @@ namespace EndfieldSteamBridge
     {
         public static readonly GameChannel Official = new GameChannel("official", "官服", "abYeZZ16BPluCFyT", "1", "u8sdk_hg_pc");
         public static readonly GameChannel Bilibili = new GameChannel("bilibili", "Bilibili 服", "RhAij5MdwvTWpQ8N", "2", "u8sdk_bilibili_pc");
-        public static readonly GameChannel[] All = new[] { Official };
-        // Retain channel recognition for old installation records and rejection
-        // of an accidentally selected Bilibili executable.
-        private static readonly GameChannel[] Recognized = new[] { Official, Bilibili };
-        internal static void RequireSupported(string id)
-        {
-            if (!String.IsNullOrEmpty(id) && id != Official.Id)
-                throw new InvalidOperationException("双游戏版仅支持终末地官服与明日方舟官服。请撤回旧载入后重新载入；游玩 B 服终末地请使用独立的终末地版。");
-        }
+        public static readonly GameChannel[] All = new[] { Official, Bilibili };
+        internal static void RequireSupported(string id) { Get(id); }
         public readonly string Id, Name, LauncherCode, Number, SdkMarker;
         private GameChannel(string id, string name, string launcherCode, string number, string sdkMarker)
         { Id = id; Name = name; LauncherCode = launcherCode; Number = number; SdkMarker = sdkMarker; }
@@ -26,7 +19,7 @@ namespace EndfieldSteamBridge
             // Runtime configs written before server selection always used the official server.
             if (String.IsNullOrEmpty(id) || id == Official.Id) return Official;
             if (id == Bilibili.Id) return Bilibili;
-            throw new InvalidDataException("不支持的服务器类型：" + id);
+            throw App.WithHint(new InvalidDataException("不支持的服务器类型：" + id), "请重新选择区服。");
         }
         public override string ToString() { return Name; }
         public static bool HasMarker(string path, string marker)
@@ -36,22 +29,39 @@ namespace EndfieldSteamBridge
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 if (stream.Length > 32 * 1024 * 1024) return false;
-                byte[] data = new byte[(int)stream.Length]; int position = 0, read;
-                while (position < data.Length && (read = stream.Read(data, position, data.Length - position)) > 0) position += read;
-                return Encoding.ASCII.GetString(data, 0, position).Contains(marker);
+                if (String.IsNullOrEmpty(marker)) return false;
+                // Retain the partial match across reads, without decoding the whole executable.
+                var needle = Encoding.ASCII.GetBytes(marker);
+                var buffer = new byte[32768 + needle.Length];
+                int carry = 0, read;
+                while ((read = stream.Read(buffer, carry, 32768)) > 0)
+                {
+                    int count = carry + read;
+                    for (int i = 0; i <= count - needle.Length; i++)
+                    {
+                        i = Array.IndexOf(buffer, needle[0], i, count - needle.Length - i + 1);
+                        if (i < 0) break;
+                        int j = 1;
+                        while (j < needle.Length && buffer[i + j] == needle[j]) j++;
+                        if (j == needle.Length) return true;
+                    }
+                    carry = Math.Min(marker.Length - 1, count);
+                    Buffer.BlockCopy(buffer, count - carry, buffer, 0, carry);
+                }
+                return false;
             }
         }
         public static string IdentifyLauncher(string path)
         {
             if (!Detection.ValidLauncher(path)) return null;
-            foreach (var channel in Recognized) if (HasMarker(path, channel.LauncherCode)) return channel.Id;
+            foreach (var channel in All) if (HasMarker(path, channel.LauncherCode)) return channel.Id;
             return null;
         }
         public static string IdentifyGame(string path)
         {
             if (!Detection.ValidGame(path)) return null;
             string sdk = Path.Combine(Path.GetDirectoryName(path), "u8_channel.dll");
-            foreach (var channel in Recognized) if (HasMarker(sdk, channel.SdkMarker)) return channel.Id;
+            foreach (var channel in All) if (HasMarker(sdk, channel.SdkMarker)) return channel.Id;
             return null;
         }
         public bool MatchesPage(string url, string launcher, string gameId = "endfield")

@@ -16,7 +16,22 @@ namespace EndfieldSteamBridge
         private TextBox launcher, game;
         private TextBox arknightsGame;
         private Button chooseArknights;
-        private string customArknights;
+        private string customArknights, customArkLauncher;
+        private TextBox arkLauncher;
+        private Button chooseArkLauncher;
+        private readonly ComboBox endServer = ServerList(), arkServer = ServerList();
+        private static ComboBox ServerList()
+        {
+            var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 145 };
+            box.Items.AddRange(GameChannel.All); box.SelectedIndex = 0;
+            return box;
+        }
+        private Control ServerRow(string title, ComboBox box)
+        {
+            var row = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = Padding.Empty };
+            var label = MakeLabel(title, 10, ink); label.Dock = DockStyle.None; label.Size = new Size(116, 32);
+            row.Controls.Add(label); row.Controls.Add(box); return row;
+        }
         private Button enable, restore, sync, refresh, chooseLauncher, chooseGame;
         private DetectionResult current;
         private bool busy, previewRendering;
@@ -31,34 +46,50 @@ namespace EndfieldSteamBridge
             Font = new Font("Microsoft YaHei UI", 9.5f);
             ForeColor = ink; BackColor = Color.FromArgb(240, 243, 245);
             StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(820, 835);
-            MinimumSize = new Size(820, 870); AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScroll = true; AutoScrollMinSize = new Size(800, 825);
+            MaximumSize = Screen.FromPoint(Cursor.Position).WorkingArea.Size; AutoScaleMode = AutoScaleMode.Dpi;
             var layout = new BufferedLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(32, 24, 32, 20), ColumnCount = 1, RowCount = 7 };
             foreach (int height in new[] { 32, 64, 8 }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             foreach (int height in new[] { 64, 40, 28 }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             Controls.Add(layout);
             layout.Controls.Add(MakeLabel("双游戏版  /  STEAM BRIDGE                                  v" + App.Version, 10, muted), 0, 0);
-            headline = MakeLabel("官服终末地接入Steam启动", 26, ink); layout.Controls.Add(headline, 0, 1);
+            headline = MakeLabel("终末地 + 明日方舟接入 Steam", 26, ink); layout.Controls.Add(headline, 0, 1);
 
-            var card = new BufferedLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(184, Color.White), Padding = new Padding(20, 14, 20, 10), ColumnCount = 1, RowCount = 12, Margin = new Padding(0) };
-            foreach (int h in new[] { 25, 40, 25, 40, 33, 42, 42, 34, 42, 25, 36 }) card.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+            var card = new BufferedLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(184, Color.White), Padding = new Padding(20, 14, 20, 10), ColumnCount = 1, RowCount = 13, Margin = new Padding(0) };
+            foreach (int h in new[] { 25, 40, 25, 40, 33, 42, 42, 38, 42, 42, 25, 36 }) card.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(card, 0, 3);
             card.Controls.Add(MakeLabel("01   STEAM 账号与游戏库", 10, muted), 0, 0);
             account = MakeLabel("正在检测…", 11, ink); card.Controls.Add(account, 0, 1);
             card.Controls.Add(MakeLabel("02   国服客户端", 10, muted), 0, 2);
-            card.Controls.Add(MakeLabel("服务器：官服", 10, ink), 0, 3);
+            card.Controls.Add(ServerRow("终末地", endServer), 0, 3);
             client = MakeLabel("正在查找鹰角启动器与国服…", 10, ink); card.Controls.Add(client, 0, 4);
             card.Controls.Add(PathRow("启动器", out launcher, out chooseLauncher), 0, 5);
             card.Controls.Add(PathRow("客户端", out game, out chooseGame), 0, 6);
-            card.Controls.Add(MakeLabel("同时载入明日方舟（官服）· 从 Steam 启动时选择游戏", 10, ink), 0, 7);
-            card.Controls.Add(PathRow("明日方舟", out arknightsGame, out chooseArknights), 0, 8);
+            card.Controls.Add(ServerRow("明日方舟", arkServer), 0, 7);
+            card.Controls.Add(PathRow("启动器", out arkLauncher, out chooseArkLauncher), 0, 8);
+            card.Controls.Add(PathRow("客户端", out arknightsGame, out chooseArknights), 0, 9);
+            if (File.Exists(App.ConfigPath))
+            {
+                try {
+                    var saved = App.Load<RuntimeConfig>(App.ConfigPath);
+                    endServer.SelectedItem = GameChannel.Get(saved.ChannelId);
+                    arkServer.SelectedItem = GameChannel.Get(saved.ArknightsChannelId);
+                } catch (Exception) { /* Let detection report an unreadable configuration. */ }
+            }
+            endServer.SelectionChangeCommitted += async delegate { launcher.Clear(); game.Clear(); await RefreshDetection(); };
+            arkServer.SelectionChangeCommitted += async delegate { customArknights = customArkLauncher = null; await RefreshDetection(); };
+            chooseArkLauncher.Click += async delegate {
+                using (var dialog = new OpenFileDialog { Filter = "明日方舟启动器 (Launcher.exe)|Launcher.exe", CheckFileExists = true })
+                    if (dialog.ShowDialog(this) == DialogResult.OK) { customArkLauncher = dialog.FileName; customArknights = null; await RefreshDetection(); }
+            };
             chooseArknights.Click += async delegate {
                 using (var dialog = new OpenFileDialog { Filter = "明日方舟 (Arknights.exe)|Arknights.exe", CheckFileExists = true })
                     if (dialog.ShowDialog(this) == DialogResult.OK) { customArknights = dialog.FileName; await RefreshDetection(); }
             };
-            card.Controls.Add(MakeLabel("03   载入状态", 10, muted), 0, 9);
-            installed = MakeLabel("尚未载入", 10, ink); card.Controls.Add(installed, 0, 10);
+            card.Controls.Add(MakeLabel("03   载入状态", 10, muted), 0, 10);
+            installed = MakeLabel("尚未载入", 10, ink); card.Controls.Add(installed, 0, 11);
             chooseLauncher.Click += delegate { Choose(true); }; chooseGame.Click += delegate { Choose(false); };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 12, 0, 0), Margin = new Padding(0) };
             enable = MakeButton("一键载入双游戏", 190, true); restore = MakeButton("撤回载入国服", 190, false); sync = MakeButton("同步游戏更新", 150, false); refresh = MakeButton("重新检测", 126, false);
@@ -134,9 +165,10 @@ namespace EndfieldSteamBridge
         {
             busy = value;
             refresh.Enabled = chooseLauncher.Enabled = chooseGame.Enabled = !value;
-            chooseArknights.Enabled = !value;
+            chooseArknights.Enabled = chooseArkLauncher.Enabled = !value;
             bool stateExists = File.Exists(App.StatePath);
-            enable.Enabled = !value && !stateExists && current != null && current.Account != null && current.Account.Known && current.Account.Owned && current.ClientReady && current.ArknightsReady;
+            endServer.Enabled = arkServer.Enabled = !value && !stateExists;
+            enable.Enabled = !value && !stateExists && current != null && current.Error == null && current.Account != null && current.Account.Known && current.Account.Owned && current.ClientReady && current.ArknightsReady;
             restore.Enabled = !value && stateExists;
             sync.Enabled = !value && stateExists && current != null && current.Installation != null && current.Installation.Phase == "enabled";
         }
@@ -144,20 +176,9 @@ namespace EndfieldSteamBridge
         {
             SetBusy(true); status.Text = "正在读取当前 Steam 账号与国服安装位置…";
             string l = String.IsNullOrWhiteSpace(launcher.Text) ? null : launcher.Text, g = String.IsNullOrWhiteSpace(game.Text) ? null : game.Text;
-            string channelId = GameChannel.Official.Id;
+            string channelId = ((GameChannel)endServer.SelectedItem).Id, arkId = ((GameChannel)arkServer.SelectedItem).Id;
             try {
-                current = await Task.Run(() => Detection.Scan(l, g, channelId));
-                if (customArknights != null)
-                {
-                    current.ArknightsGame = customArknights;
-                    string parent = Path.GetDirectoryName(customArknights);
-                    for (int depth = 0; depth < 4 && parent != null; depth++, parent = Path.GetDirectoryName(parent))
-                    {
-                        string candidate = Path.Combine(parent, "Launcher.exe");
-                        if (GameChannel.IdentifyLauncher(candidate) == GameChannel.Official.Id) { current.ArknightsLauncher = candidate; break; }
-                    }
-                    current.ArknightsReady = Detection.ArknightsReady(current.ArknightsLauncher, current.ArknightsGame);
-                }
+                current = await Task.Run(() => Detection.Scan(l, g, channelId, arkId, customArkLauncher, customArknights));
                 Populate();
             }
             finally { SetBusy(false); }
@@ -169,11 +190,13 @@ namespace EndfieldSteamBridge
             account.Text = a == null || !a.Known ? (a == null ? "Steam 未就绪" : a.Error) : (a.Owned ? "已拥有终末地  ·  " : "尚未拥有终末地  ·  ") + (a.Name ?? a.SteamId.ToString());
             account.ForeColor = a != null && a.Known && a.Owned ? blue : Color.FromArgb(162, 85, 30);
             launcher.Text = current.Launcher ?? launcher.Text; game.Text = current.Game ?? game.Text;
-            arknightsGame.Text = current.ArknightsReady ? current.ArknightsGame : "未找到明日方舟官服，请选择 Arknights.exe";
+            arkLauncher.Text = current.ArknightsLauncher ?? "请选择 Launcher.exe";
+            arknightsGame.Text = current.ArknightsGame ?? "请选择 Arknights.exe";
             client.Text = current.GameStatus ?? "等待 Steam 检测完成";
+            if (current.ClientReady && !current.ArknightsReady) client.Text = "请检查明日方舟启动器、客户端路径和服务器是否匹配。";
             var state = current.Installation;
             installed.Text = state == null ? "尚未载入。原来的 Steam 游戏文件会保留。" : state.Phase != "enabled" ? "上次操作尚未完成，请点击“撤回载入国服”还原。"
-                : current.UpdatePending ? "已载入" + GameChannel.Get(state.ChannelId).Name + "  ·  Steam 提示有更新，请勿在 Steam 中下载" : "已载入" + GameChannel.Get(state.ChannelId).Name;
+                : current.UpdatePending ? "已载入  ·  Steam 提示有更新，请勿在 Steam 中下载" : "已载入  ·  更换服务器请先撤回载入";
             installed.ForeColor = current.UpdatePending ? Color.FromArgb(162, 85, 30) : ink;
             status.Text = current.Error ?? (a == null || !a.Known ? "请确认 Steam 已在线登录，再点“重新检测”。" : !a.Owned ? "请先在 Steam 商店将终末地免费添加入库，再重新检测。"
                 : current.UpdatePending ? "游戏更新后请点击“同步游戏更新”跳过国际服下载，国服请在鹰角启动器中更新。操作时会重启 Steam。" : "操作时会重启 Steam，请先关闭游戏与启动器。");
@@ -189,7 +212,7 @@ namespace EndfieldSteamBridge
                 await Task.Run(() => operation(report));
                 outcome = done ?? last; succeeded = true;
             }
-            catch (Exception e) { outcome = e.Message; MessageBox.Show(this, e.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Information); }
+            catch (Exception e) { outcome = App.UserMessage(e); MessageBox.Show(this, outcome, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Information); }
             finally
             {
                 if (current == null) current = new DetectionResult();
@@ -200,7 +223,7 @@ namespace EndfieldSteamBridge
         }
         public void SavePreview(string path, string channelId = null)
         {
-            previewRendering = true; CreateControl(); current = Detection.Scan(null, null, GameChannel.Official.Id); Populate(); SetBusy(false); Show(); ActiveControl = refresh; launcher.SelectionLength = 0; Application.DoEvents();
+            previewRendering = true; CreateControl(); current = Detection.Scan(null, null, channelId ?? ((GameChannel)endServer.SelectedItem).Id, ((GameChannel)arkServer.SelectedItem).Id); Populate(); SetBusy(false); Show(); ActiveControl = refresh; launcher.SelectionLength = 0; Application.DoEvents();
             using (var bitmap = new Bitmap(Width, Height)) { DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height)); bitmap.Save(path); }
             Hide();
         }

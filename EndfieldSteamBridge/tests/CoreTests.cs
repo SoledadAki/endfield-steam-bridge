@@ -66,7 +66,11 @@ namespace EndfieldSteamBridge
                 ChannelTests(root);
                 DetectionAutoFillTests(root);
                 WindowsSettingsTests(root);
-                Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("service unavailable", unchecked((int)0x80041315))).Contains("Task Scheduler"), "scheduler service failure gives actionable advice");
+                Check(App.UserMessage(App.WithHint(new IOException(@"C:\private"), "请保留备份。")) == "请保留备份。", "file notice hides path and preserves warning");
+                Check(App.UserMessage(new UnauthorizedAccessException()).Contains("管理员"), "permission hint");
+                Check(!App.UserMessage(new Exception("internal details")).Contains("internal"), "unknown error hides technical details");
+                Check(ScheduledTasks.TaskHint(new System.Runtime.InteropServices.COMException("details", unchecked((int)0x80041315))).Contains("启用"), "task hint gives next step");
+                Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("service unavailable", unchecked((int)0x80041315))).Contains("任务计划程序"), "scheduler service failure gives actionable advice");
                 Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("unspecified", unchecked((int)0x80004005))).Contains("0x80004005"), "scheduler preserves original HRESULT");
                 Check(BridgeRuntime.AcceptSteamLaunch("4732690", null, false), "accept normal Steam app identity");
                 Check(BridgeRuntime.AcceptSteamLaunch(null, "4732690", false), "accept SteamGameId when SteamAppId is missing");
@@ -142,7 +146,7 @@ namespace EndfieldSteamBridge
                     string target;
                     Check(InstallFiles.UpdateQueued(manifest, out target), "watcher sees Steam's queued update");
                     string noCache = null;
-                    try { Detection.ReadAppInfo(Path.Combine(root, "no-steam")); } catch (FileNotFoundException error) { noCache = error.Message; }
+                    try { Detection.ReadAppInfo(Path.Combine(root, "no-steam")); } catch (FileNotFoundException error) { noCache = error.Message; Check(!App.UserMessage(error).Contains(root) && App.UserMessage(error).Contains("游戏库"), "cache dialog omits diagnostics"); }
                     Check(noCache != null && noCache.Contains("appcache 内容：目录不存在") && noCache.Contains("Steam 测试版：否"), "missing appinfo error explains the Steam cache state");
                     string beta = Path.Combine(root, "beta-steam"), shard = KeyValues.AppInfoShard(beta, App.AppId);
                     Directory.CreateDirectory(Path.GetDirectoryName(shard));

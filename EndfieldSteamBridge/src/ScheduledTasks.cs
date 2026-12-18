@@ -46,7 +46,10 @@ namespace EndfieldSteamBridge
                 folder = Call(service, "GetFolder", "\\");
                 action(folder);
             }
-            catch (Exception error) { throw new InvalidOperationException(Describe(operation, Unwrap(error)), Unwrap(error)); }
+            catch (Exception error) {
+                Exception cause = Unwrap(error);
+                throw App.WithHint(new InvalidOperationException(Describe(operation, cause), cause), TaskHint(cause));
+            }
             finally { Release(folder); Release(service); }
         }
         private static Exception Unwrap(Exception error)
@@ -56,22 +59,22 @@ namespace EndfieldSteamBridge
         }
         private static void Release(object value)
         { if (value != null && Marshal.IsComObject(value)) Marshal.FinalReleaseComObject(value); }
+        internal static string TaskHint(Exception error)
+        {
+            switch (unchecked((uint)error.HResult)) {
+                case 0x80070005: return "请以管理员身份运行本工具。";
+                case 0x80041315: case 0x80070422: case 0x800706BA:
+                    return "请启用 Windows 的“任务计划程序”服务后重试。";
+                case 0x80041310: case 0x80070534: return "请用安装 Steam 的 Windows 账号登录。";
+                case 0x80040154: return "Windows 任务计划程序缺失，请修复系统组件。";
+                default: return "无法完成操作，请以管理员身份重新运行本工具。";
+            }
+        }
         internal static string Describe(string operation, Exception error)
         {
             uint code = unchecked((uint)error.HResult);
-            string advice;
-            switch (code) {
-                case 0x80070005: advice = "Windows 拒绝了任务操作。请以管理员身份运行本程序，并检查安全软件是否拦截。"; break;
-                case 0x80041315: case 0x80070422: case 0x800706BA:
-                    advice = "Windows 计划任务服务不可用。请在“服务”中检查 Task Scheduler（任务计划程序）是否已启用并运行。"; break;
-                case 0x80041310: case 0x80070534:
-                    advice = "Windows 无法识别当前登录账号。请用安装 Steam 的 Windows 账号登录后重试。"; break;
-                case 0x80040154:
-                    advice = "Windows 计划任务组件未注册或缺失，需要修复系统组件后重试。"; break;
-                default: advice = "请将此窗口完整截图反馈，包含下方版本和错误码。"; break;
-            }
             return "无法" + operation + "辅助启动任务。\n\n错误码：0x" + code.ToString("X8") +
-                "\n系统信息：" + error.Message.Trim() + "\n\n" + advice + "\n版本：" + App.Version;
+                "\n系统信息：" + error.Message.Trim() + "\n\n" + TaskHint(error) + "\n版本：" + App.Version;
         }
     }
 }

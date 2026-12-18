@@ -60,7 +60,7 @@ internal static class BridgeRuntime
         Log("launch", "SteamAppId=" + (appId ?? "<missing>") + "; SteamGameId=" + (gameId ?? "<missing>") +
             "; installedBridge=" + installedBridge + "; steamRunning=" + steamRunning);
         if (!AcceptSteamLaunch(appId, gameId, installedBridge))
-            throw new InvalidOperationException("尚未找到有效的载入记录。请打开 Endfield Steam Bridge 重新载入，再从 Steam 游戏库开始游戏。");
+            throw App.WithHint(new InvalidOperationException("请打开 Endfield Steam Bridge 重新载入游戏。"));
         bool created;
         using (var mutex = new Mutex(true, @"Local\SteamEndfieldCNBridge", out created))
         {
@@ -125,30 +125,39 @@ internal static class BridgeRuntime
         WriteJson(RequestPath, request);
         Status(request, "broker-waiting", "等待管理员辅助程序启动。");
         ScheduledTasks.Run(TaskName);
-        bool brokerStarted = false;
+        bool brokerStarted = false, missingBroker = false;
+        int brokerPid = 0; long brokerTicks = 0;
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (true)
         {
             try
             {
-                var status = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(StatusPath));
+                var status = Json.Deserialize<Dictionary<string, object>>(ReadShared(StatusPath));
                 if (Convert.ToString(status["id"]) == request.Id)
                 {
                     string state = Convert.ToString(status["state"]);
                     if (state == "finished") return 0;
                     if (state == "broker-error") return 1; // The elevated helper already showed the error.
                 }
-                var current = Json.Deserialize<Request>(File.ReadAllText(RequestPath));
-                if (current.Id == request.Id && current.BrokerPid > 0)
+                if (!brokerStarted)
                 {
-                    brokerStarted = true;
-                    if (CreationTicks(current.BrokerPid) != current.BrokerStartTicks)
-                        throw new InvalidOperationException("管理员辅助程序意外退出。请重新载入后再试；若仍失败，请将此提示截图反馈。");
+                    var current = Json.Deserialize<Request>(ReadShared(RequestPath));
+                    if (current.Id == request.Id && current.BrokerPid > 0)
+                    {
+                        brokerPid = current.BrokerPid; brokerTicks = current.BrokerStartTicks;
+                        brokerStarted = true;
+                    }
                 }
             }
             catch (IOException) { }
-            if (!brokerStarted && DateTime.UtcNow >= deadline) throw new TimeoutException("管理员辅助程序未能在 30 秒内启动。");
-            Thread.Sleep(500);
+            if (brokerStarted && CreationTicks(brokerPid) != brokerTicks)
+            {
+                // A terminal status may have replaced the last snapshot just before exit.
+                if (missingBroker) throw App.WithHint(new InvalidOperationException("启动中断，请重新载入游戏。"));
+                missingBroker = true;
+            }
+            if (!brokerStarted && DateTime.UtcNow >= deadline) throw App.WithHint(new TimeoutException("启动超时，请重试。若仍超时，请重新载入游戏。"));
+            Thread.Sleep(brokerStarted ? 500 : 200);
         }
     }
     private static int DelegatedAssist(Request request)
@@ -167,22 +176,21 @@ internal static class BridgeRuntime
             Environment.SetEnvironmentVariable("SteamClientLaunch", "1");
             string renderer = Path.Combine(Config.SteamRoot, "GameOverlayRenderer64.dll");
             IntPtr module = LoadLibraryEx(renderer, IntPtr.Zero, 8);
-            if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "无法在辅助程序中初始化 Steam 叠加层。");
+            if (module == IntPtr.Zero) throw App.WithHint(new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Steam 叠加层启动失败，请重启 Steam。"));
             Log("launch", "管理员辅助程序已初始化 Steam 原生叠加层。");
             request.SteamEnvironment = null;
             WriteJson(RequestPath, request);
-            Thread.Sleep(500);
             int result = Bridge(request);
             Status(request, result == 0 ? "finished" : "broker-error", result == 0 ? "本轮游戏已退出。" : "游戏启动未完成。");
             return result;
         }
-        catch (Exception error) { MessageBox.Show(error.Message, "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); Status(request, "broker-error", error.Message); return 1; }
+        catch (Exception error) { MessageBox.Show(App.UserMessage(error), "游戏启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error); Status(request, "broker-error", error.Message); return 1; }
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, int flags);
     private static void SelectTarget(string gameId)
     {
-        if (gameId != "arknights" && gameId != "endfield") throw new InvalidDataException("无法识别所选游戏。");
+        if (gameId != "arknights" && gameId != "endfield") throw App.WithHint(new InvalidDataException("无法识别所选游戏。"));
 #if DUAL_GAME
         GameChannel.RequireSupported(Config.ChannelId);
 #endif
@@ -192,10 +200,10 @@ internal static class BridgeRuntime
         {
             Config.Launcher = Config.ArknightsLauncher;
             Config.Game = Config.ArknightsGame;
-            Config.ChannelId = GameChannel.Official.Id;
+            Config.ChannelId = GameChannel.Get(Config.ArknightsChannelId).Id;
         }
 #else
-        if (gameId != "endfield") throw new InvalidDataException("此版本只支持终末地。");
+        if (gameId != "endfield") throw App.WithHint(new InvalidDataException("此版本只支持终末地。"));
 #endif
     }
     internal static bool AcceptSteamLaunch(string appId, string gameId, bool installedBridge)
@@ -234,7 +242,6 @@ internal static class BridgeRuntime
     {
         Request request = null;
         var ownedLaunchers = new Dictionary<int, long>();
-        var originalLaunchers = LauncherProcesses();
         bool launchedHere = false;
         bool gameObserved = false;
         try
@@ -243,20 +250,19 @@ internal static class BridgeRuntime
             bool ready;
             string clientStatus;
 #if DUAL_GAME
-            if (GameId == "arknights") { ready = Detection.ArknightsReady(Launcher, Game); clientStatus = "未找到有效的明日方舟官服客户端，请重新检测并载入。"; }
+            if (GameId == "arknights") { ready = Detection.ArknightsReady(Launcher, Game, Channel.Id); clientStatus = "请检查明日方舟的区服和安装位置，再重新载入。"; }
             else
 #endif
             clientStatus = Detection.ClientStatus(Launcher, Game, Channel.Id, out ready);
-            if (!ready) throw new InvalidOperationException(clientStatus);
+            if (!ready) throw App.WithHint(new InvalidOperationException(clientStatus));
             Log("bridge", "启动 " + GameId + " / " + Channel.Name + "；SteamAppId=" + Environment.GetEnvironmentVariable("SteamAppId"));
-            if (GameRunning()) throw new InvalidOperationException("国服已在运行。请正常退出后再从 Steam 启动。");
-            if (!GameRunning())
+            if (GameRunning()) throw App.WithHint(new InvalidOperationException("游戏已在运行，请退出后再从 Steam 启动。"));
             {
                 var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
                 listener.Start(); Port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop();
-                if (LauncherRunning()) throw new InvalidOperationException("请先完全退出鹰角启动器（包括托盘），再从 Steam 启动。本工具需要由 Steam 重新打开启动器，才能把叠加层传递给国服。");
+                if (LauncherRunning()) throw App.WithHint(new InvalidOperationException("请在右下角托盘退出鹰角启动器，再从 Steam 启动。"));
                 if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
-                    throw new InvalidOperationException("国服启动器需要管理员权限。辅助程序未获得预期权限。请重新载入以修复管理员辅助任务。");
+                    throw App.WithHint(new InvalidOperationException("请以管理员身份运行本工具，重新载入游戏。"));
                 using (var self = Process.GetCurrentProcess())
                     request = owner ?? new Request { GameId = GameId, Pid = self.Id, StartTicks = self.StartTime.ToUniversalTime().Ticks, Id = Guid.NewGuid().ToString("N"), DebugPort = Port };
                 request.DebugPort = Port;
@@ -296,7 +302,6 @@ internal static class BridgeRuntime
                 var launcherGone = DateTime.MaxValue;
                 while (!GameRunning())
                 {
-                    TrackLaunchers(originalLaunchers, ownedLaunchers);
                     if (LauncherRunning()) launcherGone = DateTime.MaxValue;
                     else if (launcherGone == DateTime.MaxValue) launcherGone = DateTime.UtcNow;
                     else if (DateTime.UtcNow - launcherGone > TimeSpan.FromSeconds(10)) { Log("bridge", "启动器已关闭，结束 Steam 本次运行。"); return 0; }
@@ -305,39 +310,23 @@ internal static class BridgeRuntime
             }
             Log("bridge", "检测到国服游戏，跟踪游玩时长。");
             gameObserved = true;
-            var nextOverlayCheck = DateTime.UtcNow;
-            while (GameRunning())
-            {
-                if (launchedHere)
-                {
-                    TrackLaunchers(originalLaunchers, ownedLaunchers);
-                    if (DateTime.UtcNow >= nextOverlayCheck)
-                    {
-                        // Bilibili's platform/crash reporter can create another UI
-                        // after the game opens. Include this session's descendants.
-                        var overlayTargets = new Dictionary<int, long>(ownedLaunchers);
-                        TrackSession(overlayTargets);
-                        RemoveLauncherOverlay(overlayTargets);
-                        nextOverlayCheck = DateTime.UtcNow.AddSeconds(5);
-                    }
-                }
-                Thread.Sleep(1000);
-            }
+            // The out-of-tree watcher owns launcher cleanup and overlay checks.
+            while (GameRunning()) Thread.Sleep(1000);
             Log("bridge", "国服已退出，结束 Steam 本次运行。");
             return 0;
         }
         catch (Exception error)
         {
             Log("bridge", "错误：" + error.Message);
-            MessageBox.Show(error.Message, "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(App.UserMessage(error), "游戏启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         finally
         {
             if (launchedHere && (!gameObserved || !GameRunning()))
             {
-                TrackLaunchers(originalLaunchers, ownedLaunchers);
-                CloseOwnedLaunchers(ownedLaunchers);
+                TrackSession(ownedLaunchers);
+                CloseOwnedLaunchers(ownedLaunchers, true);
             }
 
         }
@@ -437,7 +426,7 @@ internal static class BridgeRuntime
             if (request != null && BridgeAlive(request))
             {
                 Status(request, "manual", error.Message);
-                MessageBox.Show(error.Message, "Endfield Steam Bridge：需要手动处理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("请先处理启动器中的提示或更新，再点击“开始游戏”。Steam 会继续计时。", "请手动启动游戏", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             return 1;
         }
@@ -447,9 +436,28 @@ internal static class BridgeRuntime
     {
         var owned = SessionRoot(request);
         Log("watch", "停止监护已就绪；桥接 PID=" + request.Pid + "，启动器根 PID=" + request.LauncherPid);
+        var stable = new Stopwatch();
+        int windowPid = 0;
+        var nextScan = DateTime.MinValue;
+        bool retired = false;
         while (BridgeAlive(request))
         {
-            TrackSession(owned);
+            if (DateTime.UtcNow >= nextScan)
+            {
+                TrackSession(owned);
+                int pid = ReadyGameWindow(owned);
+                if (pid != windowPid) { stable.Restart(); windowPid = pid; }
+                if (pid != 0)
+                {
+                    RemoveLauncherOverlay(owned);
+                    if (!retired && stable.ElapsedMilliseconds >= 5000 && ReadyGameWindow(owned) == pid)
+                    {
+                        CloseOwnedLaunchers(owned, true);
+                        retired = true;
+                    }
+                }
+                nextScan = DateTime.UtcNow.AddSeconds(retired ? 10 : 1);
+            }
             Thread.Sleep(500);
         }
         Log("watch", "桥接已结束，清理本轮残留进程。");
@@ -503,6 +511,8 @@ internal static class BridgeRuntime
                 }
             } while (added);
         }
+        catch (UnauthorizedAccessException) { }
+        catch (COMException) { }
         catch (ManagementException error) { Log("watch", "读取本轮进程树失败：" + error.Message); }
     }
 
@@ -613,12 +623,31 @@ internal static class BridgeRuntime
                 }
         return result;
     }
-    private static void TrackLaunchers(Dictionary<int, long> before, Dictionary<int, long> owned)
+    private static int ReadyGameWindow(Dictionary<int, long> owned)
     {
-        foreach (var pair in LauncherProcesses())
-            if (!before.ContainsKey(pair.Key) || before[pair.Key] != pair.Value) owned[pair.Key] = pair.Value;
+        foreach (var pair in owned)
+        {
+            if (CreationTicks(pair.Key) != pair.Value || !String.Equals(ImagePath(pair.Key), Game, StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                using (var process = Process.GetProcessById(pair.Key))
+                    if (process.MainWindowHandle != IntPtr.Zero) return pair.Key;
+            }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        return 0;
     }
-    private static void CloseOwnedLaunchers(Dictionary<int, long> owned)
+    internal static bool LauncherOnly(string path, string launcher, string game)
+    {
+        if (String.IsNullOrEmpty(path) || !path.StartsWith(Path.GetDirectoryName(launcher) + "\\", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(Path.GetDirectoryName(game) + "\\", StringComparison.OrdinalIgnoreCase)) return false;
+        string name = Path.GetFileName(path);
+        return String.Equals(path, launcher, StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("Games.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("QtWebEngineProcess.exe", StringComparison.OrdinalIgnoreCase);
+    }
+    private static void CloseOwnedLaunchers(Dictionary<int, long> owned, bool launcherOnly = false)
     {
         // This bridge's newly opened launcher must finish as well, otherwise
         // Steam keeps the app running after the actual game has exited.
@@ -630,10 +659,10 @@ internal static class BridgeRuntime
                 {
                     if (process.HasExited || CreationTicks(process.Id) != pair.Value) continue;
                     string path = ImagePath(process.Id);
-                    if (!SessionPath(path)) continue;
+                    if (!SessionPath(path) || (launcherOnly && !LauncherOnly(path, Launcher, Game))) continue;
                     string name = process.ProcessName;
                     process.Kill();
-                    process.WaitForExit(3000);
+                    process.WaitForExit(500);
                     Log("cleanup", "关闭本轮进程 " + name + " PID=" + process.Id);
                 }
             }
@@ -684,12 +713,14 @@ internal static class BridgeRuntime
         }
         catch (ArgumentException) { }
         catch (InvalidOperationException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (COMException) { }
         catch (ManagementException error) { Log("bridge", "叠加层状态检查失败：" + error.Message); }
         catch (System.ComponentModel.Win32Exception error) { Log("bridge", "叠加层收尾失败：" + error.Message); }
     }
     private static bool GameRunning()
     {
-        int self = Process.GetCurrentProcess().Id;
+        int self; using (var current = Process.GetCurrentProcess()) self = current.Id;
         foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Game)))
             using (process)
             {
@@ -733,6 +764,12 @@ internal static class BridgeRuntime
     {
         WriteJson(StatusPath, new { id = request.Id, state = state });
         Log("assist", message);
+    }
+    private static string ReadShared(string path)
+    {
+        // Do not block the helper's atomic replacement while polling.
+        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var reader = new StreamReader(input)) return reader.ReadToEnd();
     }
     private static void WriteJson(string path, object value)
     {

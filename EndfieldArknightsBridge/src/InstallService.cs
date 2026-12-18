@@ -18,11 +18,11 @@ namespace EndfieldSteamBridge
         public Installation Prepare(string steam, string manifest, string exe, Metadata metadata, ulong owner, bool legacy, string channelId = null)
         {
             GameChannel.RequireSupported(channelId);
-            if (File.Exists(StatePath)) throw new InvalidOperationException("已有载入记录，请先点击“撤回载入国服”。");
-            if (!String.Equals(metadata.Executable, "Endfield.exe", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Steam 启动文件已变化，请更新工具后重试。");
+            if (File.Exists(StatePath)) throw App.WithHint(new InvalidOperationException("游戏已载入，请先点击“撤回载入国服”。"));
+            if (!String.Equals(metadata.Executable, "Endfield.exe", StringComparison.OrdinalIgnoreCase)) throw App.WithHint(new InvalidDataException("Steam 启动文件已变化，请更新工具后重试。"));
             string library = Path.GetDirectoryName(manifest);
             string directory = Path.Combine(library, "common", "Endfield Steam CN Bridge");
-            if (Directory.Exists(directory)) throw new IOException("桥接目录已存在，请先处理旧安装：" + directory);
+            if (Directory.Exists(directory)) throw App.WithHint(new IOException("桥接目录已存在，请先处理旧安装：" + directory), "检测到旧安装，请先检查原安装目录。");
             string backup = Path.Combine(home, "backups", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(backup);
             var state = new Installation { ChannelId = GameChannel.Get(channelId).Id, Version = App.Version, SteamRoot = steam, ManifestPath = manifest,
@@ -73,9 +73,9 @@ namespace EndfieldSteamBridge
                 var acf = KeyValues.Child(KeyValues.Parse(File.ReadAllText(state.ManifestPath)), "AppState");
                 string install = KeyValues.String(acf, "installdir");
                 if (state.Phase == "enabled" && !String.Equals(install, Path.GetFileName(state.BridgeDirectory), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Steam 安装记录已被其他程序更改，请保留备份并查看使用说明后处理。");
+                    throw App.WithHint(new InvalidOperationException("Steam 安装记录已变更，请保留备份并查看使用说明。"));
             }
-            if (state.WasInstalled && !File.Exists(state.OriginalManifestBackup)) throw new IOException("找不到原始安装记录备份：" + state.OriginalManifestBackup);
+            if (state.WasInstalled && !File.Exists(state.OriginalManifestBackup)) throw App.WithHint(new IOException("找不到原始安装记录备份：" + state.OriginalManifestBackup), "找不到原始备份，请先检查备份文件。");
             state.Phase = "restoring"; App.Save(StatePath, state);
             if (state.WasInstalled) AtomicCopy(state.OriginalManifestBackup, state.ManifestPath);
             else if (File.Exists(state.ManifestPath)) File.Delete(state.ManifestPath);
@@ -91,15 +91,15 @@ namespace EndfieldSteamBridge
         public string Sync(Installation state, Metadata metadata, string frontend)
         {
             ValidateState(state);
-            if (state.Phase != "enabled") throw new InvalidOperationException("上次操作尚未完成，请先点击“撤回载入国服”。");
-            if (!String.Equals(metadata.Executable, state.Executable, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Steam 启动文件已变化，请更新工具后重试。");
-            if (!File.Exists(state.ManifestPath)) throw new IOException("找不到 Steam 安装记录，请先点击“撤回载入国服”后重新载入。");
+            if (state.Phase != "enabled") throw App.WithHint(new InvalidOperationException("上次操作尚未完成，请先点击“撤回载入国服”。"));
+            if (!String.Equals(metadata.Executable, state.Executable, StringComparison.OrdinalIgnoreCase)) throw App.WithHint(new InvalidDataException("Steam 启动文件已变化，请更新工具后重试。"));
+            if (!File.Exists(state.ManifestPath)) throw App.WithHint(new IOException("找不到安装记录，请撤回后重新载入。"));
             var root = KeyValues.Parse(File.ReadAllText(state.ManifestPath));
             var acf = KeyValues.Child(root, "AppState");
             if (acf == null || !String.Equals(KeyValues.String(acf, "installdir"), Path.GetFileName(state.BridgeDirectory), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Steam 安装记录已被其他程序更改，请保留备份并查看使用说明后处理。");
+                throw App.WithHint(new InvalidOperationException("Steam 安装记录已变更，请保留备份并查看使用说明。"));
             string marker = Path.Combine(state.BridgeDirectory, ".endfield-steam-bridge");
-            if (!File.Exists(marker) || File.ReadAllText(marker) != state.Token) throw new IOException("桥接目录标记不匹配，已停止修改：" + state.BridgeDirectory);
+            if (!File.Exists(marker) || File.ReadAllText(marker) != state.Token) throw App.WithHint(new IOException("桥接目录标记不匹配，已停止修改：" + state.BridgeDirectory), "无法确认安装目录，已保留文件。请勿手动删除。");
 
             string previous = KeyValues.String(acf, "buildid");
             var depots = new Dictionary<string, object>();
@@ -124,7 +124,7 @@ namespace EndfieldSteamBridge
             bool repaired = false, haveFrontend = frontend != null && File.Exists(frontend);
             if (!File.Exists(exe) || (haveFrontend && !SameBytes(exe, frontend)))
             {
-                if (!haveFrontend) throw new IOException("桥接程序已被 Steam 更新覆盖，且找不到备用副本。请点击“撤回载入国服”后重新载入。");
+                if (!haveFrontend) throw App.WithHint(new IOException("Steam 更新覆盖了启动文件，请撤回后重新载入。"));
                 AtomicCopy(frontend, exe); repaired = true;
             }
             int extra = Directory.GetFileSystemEntries(state.BridgeDirectory).Count(p => !Detection.Same(p, marker) && !Detection.Same(p, exe));
@@ -175,14 +175,14 @@ namespace EndfieldSteamBridge
         {
             string expected = Path.Combine(Path.GetDirectoryName(state.ManifestPath), "common", "Endfield Steam CN Bridge");
             if (!Detection.Same(state.BridgeDirectory, expected) || Path.GetFileName(state.ManifestPath) != "appmanifest_4732690.acf" || state.Executable != "Endfield.exe")
-                throw new InvalidDataException("本地载入记录路径不正确，已停止修改。");
+                throw App.WithHint(new InvalidDataException("载入记录异常，已停止修改。请保留备份。"));
         }
         private static void RemoveBridge(Installation state)
         {
             ValidateState(state);
             if (!Directory.Exists(state.BridgeDirectory)) return;
             string marker = Path.Combine(state.BridgeDirectory, ".endfield-steam-bridge");
-            if (!File.Exists(marker) || File.ReadAllText(marker) != state.Token) throw new IOException("桥接目录标记不匹配，已保留目录：" + state.BridgeDirectory);
+            if (!File.Exists(marker) || File.ReadAllText(marker) != state.Token) throw App.WithHint(new IOException("桥接目录标记不匹配，已保留目录：" + state.BridgeDirectory), "无法确认安装目录，已保留文件。请勿手动删除。");
             string exe = Path.Combine(state.BridgeDirectory, state.Executable);
             if (File.Exists(exe)) File.Delete(exe);
             File.Delete(marker);
@@ -195,16 +195,15 @@ namespace EndfieldSteamBridge
         {
             GameChannel.RequireSupported(scan.ChannelId);
             // Steam may have been started from another directory since the last scan.
-            if (!Detection.Same(Detection.FindSteam(), scan.SteamRoot)) throw new InvalidOperationException("Steam 目录与检测时不同，请点击“重新检测”后再载入。");
+            if (!Detection.Same(Detection.FindSteam(), scan.SteamRoot)) throw App.WithHint(new InvalidOperationException("Steam 位置已变更，请点击“重新检测”。"));
             // Recheck ownership immediately before changing Steam, including account switches.
             var account = SteamAccount.ProbeIsolated(scan.SteamRoot);
-            if (!account.Known || !account.Owned) throw new InvalidOperationException(account.Error ?? "当前 Steam 账号尚未拥有《明日方舟：终末地》，请先在商店免费添加入库。");
+            if (!account.Known || !account.Owned) throw App.WithHint(new InvalidOperationException(account.Error ?? "请先在 Steam 商店将《终末地》免费添加入库。"));
             bool ready;
             string clientStatus = Detection.ClientStatus(scan.Launcher, scan.Game, scan.ChannelId, out ready);
-            if (!ready) throw new InvalidOperationException(clientStatus);
-            bool includeArknights = true;
-            if (!Detection.ArknightsReady(scan.ArknightsLauncher, scan.ArknightsGame))
-                throw new InvalidOperationException("双游戏版需要安装明日方舟官服客户端。若只玩终末地，请使用终末地版程序。");
+            if (!ready) throw App.WithHint(new InvalidOperationException(clientStatus));
+            if (!Detection.ArknightsReady(scan.ArknightsLauncher, scan.ArknightsGame, scan.ArknightsChannelId))
+                throw App.WithHint(new InvalidOperationException("请检查明日方舟的游戏和启动器是否与区服匹配。"));
             string manifest = FindManifest(scan.SteamRoot);
             bool legacy = IsLegacy(manifest);
             EnsureGameClosed();
@@ -224,7 +223,8 @@ namespace EndfieldSteamBridge
                 App.ExtractFrontend();
                 state = files.Prepare(scan.SteamRoot, manifest, App.FrontendExe, metadata, account.SteamId, legacy, scan.ChannelId);
                 App.Save(App.ConfigPath, new RuntimeConfig { ChannelId = state.ChannelId, Launcher = Path.GetFullPath(scan.Launcher), Game = Path.GetFullPath(scan.Game), SteamRoot = scan.SteamRoot, TaskName = state.TaskName,
-                    ArknightsLauncher = includeArknights ? Path.GetFullPath(scan.ArknightsLauncher) : null, ArknightsGame = includeArknights ? Path.GetFullPath(scan.ArknightsGame) : null });
+                    ArknightsChannelId = GameChannel.Get(scan.ArknightsChannelId).Id,
+                    ArknightsLauncher = Path.GetFullPath(scan.ArknightsLauncher), ArknightsGame = Path.GetFullPath(scan.ArknightsGame) });
                 RegisterTask(state.TaskName); taskCreated = true;
                 ScheduledTasks.Register(WatchTaskName, WatchTaskXml(App.RuntimeExe, App.Home));
                 files.Commit(state);
@@ -245,7 +245,7 @@ namespace EndfieldSteamBridge
         public static void Restore(Action<string> progress)
         {
             var state = App.Load<Installation>(App.StatePath);
-            if (state.TaskName != App.TaskName) throw new InvalidOperationException("该载入记录属于其他 Windows 用户，请用原用户卸载。");
+            if (state.TaskName != App.TaskName) throw App.WithHint(new InvalidOperationException("请用原来的 Windows 账号撤回载入。"));
             using (var restart = SteamSession.Capture(state.SteamRoot))
             {
             EnsureGameClosed(); progress("正在正常退出 Steam…"); StopSteam(state.SteamRoot);
@@ -312,7 +312,7 @@ namespace EndfieldSteamBridge
         public static void Sync(Action<string> progress)
         {
             var state = App.Load<Installation>(App.StatePath);
-            if (state.TaskName != App.TaskName) throw new InvalidOperationException("该载入记录属于其他 Windows 用户，请用原用户操作。");
+            if (state.TaskName != App.TaskName) throw App.WithHint(new InvalidOperationException("请切换到原来的 Windows 账号再试。"));
             EnsureGameClosed();
             using (var restart = SteamSession.Capture(state.SteamRoot))
             {
@@ -332,7 +332,7 @@ namespace EndfieldSteamBridge
         public static string FindManifest(string steam)
         {
             var matches = Detection.Libraries(steam).Select(p => Path.Combine(p, "steamapps", "appmanifest_4732690.acf")).Where(File.Exists).ToArray();
-            if (matches.Length > 1) throw new IOException("多个 Steam 库中都有终末地安装记录，请先在 Steam 中处理重复安装。");
+            if (matches.Length > 1) throw App.WithHint(new IOException("检测到多份《终末地》，请先在 Steam 中处理重复安装。"));
             return matches.Length == 1 ? matches[0] : Path.Combine(steam, "steamapps", "appmanifest_4732690.acf");
         }
         public static bool IsLegacy(string manifest)
@@ -352,7 +352,7 @@ namespace EndfieldSteamBridge
             // Check actual Endfield/launcher processes here; StopSteam must still
             // complete normally before any Steam installation files are changed.
             foreach (string name in new[] { "Endfield", "Arknights", "Games", "Launcher" }) foreach (var p in Process.GetProcessesByName(name)) using (p)
-                throw new InvalidOperationException("请先完全退出国服游戏与鹰角启动器（包括托盘），再操作。");
+                throw App.WithHint(new InvalidOperationException("请先退出游戏，并在托盘退出鹰角启动器。"));
         }
         private static bool SteamRunning()
         {
@@ -364,7 +364,7 @@ namespace EndfieldSteamBridge
             using (var p = Process.Start(new ProcessStartInfo(Path.Combine(steam, "steam.exe"), "-shutdown") { UseShellExecute = false })) { }
             var deadline = DateTime.UtcNow.AddSeconds(45);
             while (SteamRunning() && DateTime.UtcNow < deadline) Thread.Sleep(400);
-            if (SteamRunning()) throw new InvalidOperationException("Steam 尚未正常退出。请处理 Steam 的提示，完全退出后重试。");
+            if (SteamRunning()) throw App.WithHint(new InvalidOperationException("请完全退出 Steam 后重试。"));
             Thread.Sleep(700);
         }
         private static void RegisterTask(string name)
@@ -372,7 +372,7 @@ namespace EndfieldSteamBridge
         internal static string AssistantTaskXml(string executable, string workingDirectory)
         {
             string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
-            string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>Endfield Steam Bridge: official launcher assistant and session cleanup.</Description></RegistrationInfo><Triggers/><Principals><Principal id=\"Author\"><UserId>" + sid + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority><Enabled>true</Enabled></Settings><Actions Context=\"Author\"><Exec><Command>" + SecurityElement.Escape(executable) + "</Command><Arguments>--assist</Arguments><WorkingDirectory>" + SecurityElement.Escape(workingDirectory) + "</WorkingDirectory></Exec></Actions></Task>";
+            string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>Endfield Steam Bridge: official launcher assistant and session cleanup.</Description></RegistrationInfo><Triggers/><Principals><Principal id=\"Author\"><UserId>" + sid + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>Queue</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority><Enabled>true</Enabled></Settings><Actions Context=\"Author\"><Exec><Command>" + SecurityElement.Escape(executable) + "</Command><Arguments>--assist</Arguments><WorkingDirectory>" + SecurityElement.Escape(workingDirectory) + "</WorkingDirectory></Exec></Actions></Task>";
             return xml;
         }
         private static void DeleteTask(string name) { ScheduledTasks.Delete(name); }

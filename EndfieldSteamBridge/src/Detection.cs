@@ -23,7 +23,7 @@ namespace EndfieldSteamBridge
                 string path = key == null ? null : Convert.ToString(key.GetValue("SteamPath"));
                 if (!String.IsNullOrEmpty(path) && File.Exists(Path.Combine(path, "steam.exe"))) return Path.GetFullPath(path);
             }
-            throw new InvalidOperationException("未找到当前 Windows 用户的 Steam，请先安装并登录 Steam。");
+            throw App.WithHint(new InvalidOperationException("请先安装并登录 Steam。"));
         }
         public static List<string> Libraries(string steam)
         {
@@ -62,9 +62,10 @@ namespace EndfieldSteamBridge
             var missing = errors.OfType<FileNotFoundException>().FirstOrDefault();
             string message = missing != null ? missing.Message : errors.Count > 0 ? errors[0].Message
                 : "Steam 尚未生成游戏元数据缓存：" + file + "。请在 Steam 中打开终末地的库页面，完全退出 Steam 后重新打开，再重试。";
-            throw new FileNotFoundException(message + "\n\n" + AppInfoDiagnostics(steam), file, missing ?? (errors.Count > 0 ? errors[0] : null));
+            throw App.WithHint(new FileNotFoundException(message + "\n\n" + AppInfoDiagnostics(steam), file, missing ?? (errors.Count > 0 ? errors[0] : null)),
+                "请在 Steam 游戏库打开《终末地》页面，再重新检测。");
         }
-        // Lets a screenshot of the error show why the cache is missing.
+        // Keep cache details available for diagnostics.
         internal static string AppInfoDiagnostics(string steam)
         {
             string cache = Path.Combine(steam, "appcache"), listing;
@@ -99,7 +100,7 @@ namespace EndfieldSteamBridge
                 if (value.StartsWith("\""))
                 {
                     int end = value.IndexOf('"', 1);
-                    if (end > 1 && ValidLauncher(value.Substring(1, end - 1))) return value.Substring(1, end - 1);
+                    if (end > 1 && GameChannel.IdentifyLauncher(value.Substring(1, end - 1)) == channel.Id) return value.Substring(1, end - 1);
                 }
             }
             foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
@@ -150,10 +151,10 @@ namespace EndfieldSteamBridge
             var channel = GameChannel.Get(channelId); ready = false;
             if (!ValidLauncher(launcher)) return "未找到" + channel.Name + "启动器，请手动选择 Launcher.exe";
             string launcherChannel = GameChannel.IdentifyLauncher(launcher);
-            if (launcherChannel != channel.Id) return launcherChannel == null ? "无法识别启动器渠道，请选择已安装的" + channel.Name + "启动器" : "启动器属于" + GameChannel.Get(launcherChannel).Name + "，与所选服务器不一致";
-            if (!ValidGame(game)) return "已找到" + channel.Name + "启动器；请先下载游戏或选择客户端";
+            if (launcherChannel != channel.Id) return launcherChannel == null ? "请选择" + channel.Name + "启动器" : "区服不符，请选择" + channel.Name + "启动器";
+            if (!ValidGame(game)) return "请安装" + channel.Name + "游戏或选择安装位置";
             string gameChannel = GameChannel.IdentifyGame(game);
-            if (gameChannel != channel.Id) return gameChannel == null ? "无法识别客户端渠道，请用对应启动器检查游戏文件" : "客户端属于" + GameChannel.Get(gameChannel).Name + "，与所选服务器不一致";
+            if (gameChannel != channel.Id) return gameChannel == null ? "请在启动器中检查游戏文件" : "区服不符，请选择" + channel.Name + "客户端";
             ready = true; return channel.Name + "启动器与客户端匹配 · 文件结构可用";
         }
         // Adapted from aflyhorse's PR #3:
@@ -214,7 +215,7 @@ namespace EndfieldSteamBridge
                 result.GameStatus = ClientStatus(result.Launcher, result.Game, channel.Id, out result.ClientReady);
                 result.UpdatePending = UpdatePending(result.Installation, result.SteamRoot);
             }
-            catch (Exception e) { result.Error = e.Message; }
+            catch (Exception e) { result.Error = App.UserMessage(e); }
             return result;
         }
     }

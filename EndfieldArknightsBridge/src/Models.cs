@@ -7,7 +7,25 @@ namespace EndfieldSteamBridge
 {
     internal static class App
     {
-        public const string Version = "0.2.8";
+        // Keep technical details on the original exception, not in the dialog.
+        internal static Exception WithHint(Exception error, string hint = null)
+        {
+            error.Data["BridgeHint"] = hint ?? error.Message;
+            return error;
+        }
+        internal static string UserMessage(Exception error)
+        {
+            string hint = error.Data["BridgeHint"] as string;
+            if (!String.IsNullOrWhiteSpace(hint)) return hint;
+            if (error is UnauthorizedAccessException || error.HResult == unchecked((int)0x80070005))
+                return "权限不足，请以管理员身份运行本工具。";
+            if (error is FileNotFoundException || error is DirectoryNotFoundException)
+                return "找不到文件，请检查安装位置。";
+            if (error is IOException) return "无法读写文件，请检查文件是否被占用。";
+            if (error is TimeoutException) return "等待超时，请重试。";
+            return "请重试。若仍未成功，请反馈出错前的操作。";
+        }
+        public const string Version = "0.3.0";
         public const uint AppId = 4732690;
         public static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EndfieldSteamBridge");
@@ -28,7 +46,7 @@ namespace EndfieldSteamBridge
         {
             using (var resource = typeof(App).Assembly.GetManifestResourceStream("EndfieldSteamBridge.Frontend"))
             {
-                if (resource == null) throw new InvalidDataException("程序缺少普通权限桥接组件，请重新下载完整版本。");
+                if (resource == null) throw App.WithHint(new InvalidDataException("程序文件不完整，请重新下载。"));
                 Directory.CreateDirectory(Path.GetDirectoryName(FrontendExe));
                 using (var output = File.Create(FrontendExe)) resource.CopyTo(output);
             }
@@ -37,6 +55,7 @@ namespace EndfieldSteamBridge
     }
     public sealed class RuntimeConfig
     {
+        public string ArknightsChannelId { get; set; }
         public string ArknightsLauncher { get; set; }
         public string ArknightsGame { get; set; }
         public string ChannelId { get; set; }
@@ -76,6 +95,7 @@ namespace EndfieldSteamBridge
     }
     internal sealed class DetectionResult
     {
+        public string ArknightsChannelId { get; set; }
         public string ArknightsLauncher;
         public string ArknightsGame;
         public bool ArknightsReady;

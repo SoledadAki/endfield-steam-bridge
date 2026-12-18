@@ -29,7 +29,7 @@ function run(script, channel, options = {}) {
     });
     return { state, clicks };
 }
-for (const channel of ['official']) {
+for (const channel of ['official', 'bilibili']) {
     for (const test of [
         [{}, 'clicked', 1],
         [{ label: '开始\n 游 戏' }, 'clicked', 1],
@@ -55,7 +55,7 @@ for (const channel of ['official']) {
     assert.deepEqual(run(scripts[channel + 'Ready'], channel), { state: 'ready', clicks: 0 }); count++;
     assert.deepEqual(run(scripts[channel + 'Ready'], channel, { disabled: true }), { state: 'disabled', clicks: 0 }); count++;
 }
-for (const test of [
+for (const channel of ['official', 'bilibili']) for (const test of [
     [{ arknights: true }, 'clicked', 1],
     [{ arknights: true, disabled: true }, 'disabled', 0],
     [{ arknights: true, covered: true }, 'covered', 0],
@@ -64,7 +64,7 @@ for (const test of [
     [{}, 'wrong-page', 0],
     [{ theme: 'arknights' }, 'wrong-page', 0],
 ]) {
-    const result = run(scripts.arknights, 'official', test[0]);
+    const result = run(channel === 'official' ? scripts.arknights : scripts.arkB, channel, test[0]);
     assert.ok(result.state.startsWith(test[1]), JSON.stringify(result));
     assert.equal(result.clicks, test[2]); count++;
 }

@@ -29,7 +29,7 @@ namespace EndfieldSteamBridge
             Application.SetCompatibleTextRenderingDefault(false);
 #if BRIDGE_FRONTEND
             try { return BridgeRuntime.Run(); }
-            catch (Exception error) { MessageBox.Show(error.Message, "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+            catch (Exception error) { MessageBox.Show(App.UserMessage(error), "游戏启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
 #else
             if ((args.Length == 2 || args.Length == 3) && (args[0] == "--enable" || args[0] == "--restore"))
             {
@@ -39,7 +39,7 @@ namespace EndfieldSteamBridge
                     if (args[0] == "--enable") InstallService.Enable(Detection.Scan(null, null, args.Length == 3 ? args[2] : null), progress); else InstallService.Restore(progress);
                     App.Save(args[1], new { success = true, message = "completed" }); return 0;
                 }
-                catch (Exception e) { MessageBox.Show(e.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Error); App.Save(args[1], new { success = false, message = "操作未完成，错误已在窗口显示。" }); return 1; }
+                catch (Exception e) { MessageBox.Show(App.UserMessage(e), "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Error); App.Save(args[1], new { success = false, message = "操作未完成，错误已在窗口显示。" }); return 1; }
             }
             try
             {
@@ -62,7 +62,7 @@ namespace EndfieldSteamBridge
                 }
                 return 0;
             }
-            catch (Exception e) { MessageBox.Show(e.Message, "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+            catch (Exception e) { MessageBox.Show(App.UserMessage(e), "Endfield Steam Bridge", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
 #endif
         }
     }

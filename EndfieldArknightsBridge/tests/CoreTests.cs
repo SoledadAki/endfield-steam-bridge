@@ -11,7 +11,7 @@ namespace EndfieldSteamBridge
         private static int count;
         private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); count++; Console.WriteLine("PASS " + message); }
         private static void Throws(Action action, string message)
-        { bool threw = false; try { action(); } catch (IOException) { threw = true; } catch (InvalidOperationException) { threw = true; } Check(threw, message); }
+        { bool threw = false; try { action(); } catch (InvalidDataException) { threw = true; } catch (IOException) { threw = true; } catch (InvalidOperationException) { threw = true; } Check(threw, message); }
         // Steam beta appinfo shard (v42): header, index, key string table, data.
         private static void WriteShard(string file, Dictionary<string, object> root)
         {
@@ -49,6 +49,9 @@ namespace EndfieldSteamBridge
                 App.Save(args[1], new Dictionary<string, string> {
                     { "official", GameChannel.Official.StartScript(true) },
                     { "officialReady", GameChannel.Official.StartScript(false) },
+                    { "bilibili", GameChannel.Bilibili.StartScript(true) },
+                    { "bilibiliReady", GameChannel.Bilibili.StartScript(false) },
+                    { "arkB", GameChannel.Bilibili.StartScript(true, "arknights") },
                     { "arknights", GameChannel.Official.StartScript(true, "arknights") }
                 }); return 0;
             }
@@ -66,15 +69,22 @@ namespace EndfieldSteamBridge
             {
                 ChannelTests(root);
                 DetectionAutoFillTests(root);
-                Check(GameChannel.All.Length == 1 && GameChannel.All[0] == GameChannel.Official, "dual edition exposes official server only");
-                GameChannel.RequireSupported(null); GameChannel.RequireSupported("official");
-                Throws(() => GameChannel.RequireSupported("bilibili"), "dual edition rejects Bilibili channel before launch or install");
-                Check(Detection.Scan(null, null, "bilibili").Error.Contains("仅支持"), "command-line detection rejects Bilibili without touching Steam");
-                var unsupported = new InstallFiles(Path.Combine(root, "unsupported-channel"));
-                Throws(() => unsupported.Prepare("unused", "unused", "unused", null, 1, false, "bilibili"), "Bilibili install rejected before filesystem changes");
-                Check(!File.Exists(unsupported.StatePath), "rejected Bilibili install leaves no installation state");
+                Check(GameChannel.All.Length == 2, "dual edition exposes both channels");
+                GameChannel.RequireSupported(null); GameChannel.RequireSupported("official"); GameChannel.RequireSupported("bilibili");
+                Throws(() => GameChannel.RequireSupported("unknown"), "reject unsupported channels");
+                string marker = Path.Combine(root, "boundary.bin");
+                File.WriteAllText(marker, new string('x', 32765) + "abcd1234");
+                Check(GameChannel.HasMarker(marker, "abcd1234"), "marker spans read boundary");
+                string launcherExe = @"C:\HG\Launcher.exe", gamePath = @"C:\HG\games\Arknights.exe";
+                Check(BridgeRuntime.LauncherOnly(@"C:\HG\1.6\Games.exe", launcherExe, gamePath), "retire launcher UI");
+                foreach (var path in new[] { gamePath, @"C:\HG\games\Games.exe", @"C:\HG2\Games.exe", @"C:\HG\PCGamePlatform.exe", @"C:\HG\Endfield.exe" })
+                    Check(!BridgeRuntime.LauncherOnly(path, launcherExe, gamePath), "preserve non-launcher " + path);
                 WindowsSettingsTests(root);
-                Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("service unavailable", unchecked((int)0x80041315))).Contains("Task Scheduler"), "scheduler service failure gives actionable advice");
+                Check(App.UserMessage(App.WithHint(new IOException(@"C:\private"), "请保留备份。")) == "请保留备份。", "file notice hides path and preserves warning");
+                Check(App.UserMessage(new UnauthorizedAccessException()).Contains("管理员"), "permission hint");
+                Check(!App.UserMessage(new Exception("internal details")).Contains("internal"), "unknown error hides technical details");
+                Check(ScheduledTasks.TaskHint(new System.Runtime.InteropServices.COMException("details", unchecked((int)0x80041315))).Contains("启用"), "task hint gives next step");
+                Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("service unavailable", unchecked((int)0x80041315))).Contains("任务计划程序"), "scheduler service failure gives actionable advice");
                 Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("unspecified", unchecked((int)0x80004005))).Contains("0x80004005"), "scheduler preserves original HRESULT");
                 Check(App.Json.Deserialize<RuntimeConfig>("{\"Game\":\"legacy\"}").ArknightsGame == null, "legacy installations retain single-game launch");
                 Check(BridgeRuntime.AcceptSteamLaunch("4732690", null, false), "accept normal Steam app identity");
@@ -151,7 +161,7 @@ namespace EndfieldSteamBridge
                     string target;
                     Check(InstallFiles.UpdateQueued(manifest, out target), "watcher sees Steam's queued update");
                     string noCache = null;
-                    try { Detection.ReadAppInfo(Path.Combine(root, "no-steam")); } catch (FileNotFoundException error) { noCache = error.Message; }
+                    try { Detection.ReadAppInfo(Path.Combine(root, "no-steam")); } catch (FileNotFoundException error) { noCache = error.Message; Check(!App.UserMessage(error).Contains(root) && App.UserMessage(error).Contains("游戏库"), "cache dialog omits diagnostics"); }
                     Check(noCache != null && noCache.Contains("appcache 内容：目录不存在") && noCache.Contains("Steam 测试版：否"), "missing appinfo error explains the Steam cache state");
                     string beta = Path.Combine(root, "beta-steam"), shard = KeyValues.AppInfoShard(beta, App.AppId);
                     Directory.CreateDirectory(Path.GetDirectoryName(shard));
@@ -247,6 +257,24 @@ namespace EndfieldSteamBridge
             Check(!Detection.ValidArknights(games["official"]), "Endfield is not an Arknights client");
             Check(Detection.ArknightsReady(launchers["official"], arkGame), "Arknights uses official launcher");
             Check(!Detection.ArknightsReady(launchers["bilibili"], arkGame), "reject Bilibili launcher for official Arknights");
+            Check(Detection.ArknightsReady(launchers["bilibili"], arkGame, "bilibili"), "Bilibili Arknights launcher");
+            File.WriteAllText(Path.Combine(arkRoot, "u8_channel.dll"), GameChannel.Official.SdkMarker);
+            Check(!Detection.ArknightsReady(launchers["bilibili"], arkGame, "bilibili"), "reject mismatched Arknights SDK");
+            foreach (var end in GameChannel.All) foreach (var ark in GameChannel.All)
+            {
+                var config = new RuntimeConfig { Launcher = launchers[end.Id], ChannelId = end.Id, Game = games[end.Id],
+                    ArknightsLauncher = launchers[ark.Id], ArknightsChannelId = ark.Id, ArknightsGame = arkGame };
+                var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+                foreach (var id in new[] { "endfield", "arknights" })
+                {
+                    var copy = App.Json.Deserialize<RuntimeConfig>(App.Json.Serialize(config));
+                    typeof(BridgeRuntime).GetField("Config", flags).SetValue(null, copy);
+                    typeof(BridgeRuntime).GetMethod("SelectTarget", flags).Invoke(null, new object[] { id });
+                    var expected = id == "endfield" ? end : ark;
+                    Check(copy.ChannelId == expected.Id && copy.Launcher == launchers[expected.Id] &&
+                        copy.Game == (id == "endfield" ? games[end.Id] : arkGame), "select " + id + " in " + end.Id + "/" + ark.Id);
+                }
+            }
             string arkPage = new Uri(Path.Combine(Path.GetDirectoryName(launchers["official"]), "1.6.0", "res", "web", "index.html")).AbsoluteUri +
                 "#?app_code=ark-fixture&theme=arknights&region=cn&is_game=true&channel=1&sub_channel=1&launcher_channel_name=official";
             Check(GameChannel.Official.MatchesPage(arkPage, launchers["official"], "arknights"), "match local Arknights page");

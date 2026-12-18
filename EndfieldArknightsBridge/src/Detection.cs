@@ -23,7 +23,7 @@ namespace EndfieldSteamBridge
                 string path = key == null ? null : Convert.ToString(key.GetValue("SteamPath"));
                 if (!String.IsNullOrEmpty(path) && File.Exists(Path.Combine(path, "steam.exe"))) return Path.GetFullPath(path);
             }
-            throw new InvalidOperationException("未找到当前 Windows 用户的 Steam，请先安装并登录 Steam。");
+            throw App.WithHint(new InvalidOperationException("请先安装并登录 Steam。"));
         }
         public static List<string> Libraries(string steam)
         {
@@ -62,9 +62,10 @@ namespace EndfieldSteamBridge
             var missing = errors.OfType<FileNotFoundException>().FirstOrDefault();
             string message = missing != null ? missing.Message : errors.Count > 0 ? errors[0].Message
                 : "Steam 尚未生成游戏元数据缓存：" + file + "。请在 Steam 中打开终末地的库页面，完全退出 Steam 后重新打开，再重试。";
-            throw new FileNotFoundException(message + "\n\n" + AppInfoDiagnostics(steam), file, missing ?? (errors.Count > 0 ? errors[0] : null));
+            throw App.WithHint(new FileNotFoundException(message + "\n\n" + AppInfoDiagnostics(steam), file, missing ?? (errors.Count > 0 ? errors[0] : null)),
+                "请在 Steam 游戏库打开《终末地》页面，再重新检测。");
         }
-        // Lets a screenshot of the error show why the cache is missing.
+        // Keep cache details available for diagnostics.
         internal static string AppInfoDiagnostics(string steam)
         {
             string cache = Path.Combine(steam, "appcache"), listing;
@@ -99,7 +100,7 @@ namespace EndfieldSteamBridge
                 if (value.StartsWith("\""))
                 {
                     int end = value.IndexOf('"', 1);
-                    if (end > 1 && ValidLauncher(value.Substring(1, end - 1))) return value.Substring(1, end - 1);
+                    if (end > 1 && GameChannel.IdentifyLauncher(value.Substring(1, end - 1)) == channel.Id) return value.Substring(1, end - 1);
                 }
             }
             foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
@@ -150,10 +151,10 @@ namespace EndfieldSteamBridge
             var channel = GameChannel.Get(channelId); ready = false;
             if (!ValidLauncher(launcher)) return "未找到" + channel.Name + "启动器，请手动选择 Launcher.exe";
             string launcherChannel = GameChannel.IdentifyLauncher(launcher);
-            if (launcherChannel != channel.Id) return launcherChannel == null ? "无法识别启动器渠道，请选择已安装的" + channel.Name + "启动器" : "启动器属于" + GameChannel.Get(launcherChannel).Name + "，与所选服务器不一致";
-            if (!ValidGame(game)) return "已找到" + channel.Name + "启动器；请先下载游戏或选择客户端";
+            if (launcherChannel != channel.Id) return launcherChannel == null ? "请选择" + channel.Name + "启动器" : "区服不符，请选择" + channel.Name + "启动器";
+            if (!ValidGame(game)) return "请安装" + channel.Name + "游戏或选择安装位置";
             string gameChannel = GameChannel.IdentifyGame(game);
-            if (gameChannel != channel.Id) return gameChannel == null ? "无法识别客户端渠道，请用对应启动器检查游戏文件" : "客户端属于" + GameChannel.Get(gameChannel).Name + "，与所选服务器不一致";
+            if (gameChannel != channel.Id) return gameChannel == null ? "请在启动器中检查游戏文件" : "区服不符，请选择" + channel.Name + "客户端";
             ready = true; return channel.Name + "启动器与客户端匹配 · 文件结构可用";
         }
         // Adapted from aflyhorse's PR #3:
@@ -199,7 +200,7 @@ namespace EndfieldSteamBridge
             catch (InvalidDataException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
         }
-        public static DetectionResult Scan(string launcher, string game, string channelId = null)
+        public static DetectionResult Scan(string launcher, string game, string channelId = null, string arkId = null, string arkLauncher = null, string arkGame = null)
         {
             var result = new DetectionResult();
             try
@@ -208,23 +209,26 @@ namespace EndfieldSteamBridge
                 if (File.Exists(App.StatePath)) result.Installation = App.Load<Installation>(App.StatePath);
                 result.SteamRoot = FindSteam(); result.Account = SteamAccount.ProbeIsolated(result.SteamRoot);
                 RuntimeConfig config = File.Exists(App.ConfigPath) ? App.Load<RuntimeConfig>(App.ConfigPath) : null;
-                var channel = GameChannel.Official; result.ChannelId = channel.Id;
+                var channel = GameChannel.Get(channelId); result.ChannelId = channel.Id;
                 bool sameChannel = config != null && (String.IsNullOrEmpty(config.ChannelId) || config.ChannelId == channel.Id);
                 result.Launcher = launcher ?? (sameChannel && ValidLauncher(config.Launcher) ? config.Launcher : FindLauncher(channel.Id));
                 result.Game = ResolveGame(game, config == null ? null : config.Game, sameChannel, result.Launcher);
                 result.GameStatus = ClientStatus(result.Launcher, result.Game, channel.Id, out result.ClientReady);
                 result.UpdatePending = UpdatePending(result.Installation, result.SteamRoot);
-                result.ArknightsLauncher = config != null && GameChannel.IdentifyLauncher(config.ArknightsLauncher) == GameChannel.Official.Id ? config.ArknightsLauncher :
-                    channel == GameChannel.Official ? result.Launcher : FindLauncher(GameChannel.Official.Id);
-                result.ArknightsGame = config == null ? null : config.ArknightsGame;
-                if (!ValidArknights(result.ArknightsGame) && result.ArknightsLauncher != null)
+                var ark = GameChannel.Get(arkId);
+                result.ArknightsChannelId = ark.Id;
+                bool reuse = config != null && GameChannel.Get(config.ArknightsChannelId) == ark;
+                result.ArknightsLauncher = arkLauncher ?? (reuse && GameChannel.IdentifyLauncher(config.ArknightsLauncher) == ark.Id
+                    ? config.ArknightsLauncher : channel == ark && ValidLauncher(result.Launcher) ? result.Launcher : FindLauncher(ark.Id));
+                result.ArknightsGame = arkGame ?? (reuse ? config.ArknightsGame : null);
+                if (arkGame == null && !ValidArknights(result.ArknightsGame) && result.ArknightsLauncher != null)
                 {
                     string candidate = Path.Combine(Path.GetDirectoryName(result.ArknightsLauncher), "games", "Arknights", "Arknights.exe");
                     result.ArknightsGame = ValidArknights(candidate) ? candidate : null;
                 }
-                result.ArknightsReady = ArknightsReady(result.ArknightsLauncher, result.ArknightsGame);
+                result.ArknightsReady = ArknightsReady(result.ArknightsLauncher, result.ArknightsGame, ark.Id);
             }
-            catch (Exception e) { result.Error = e.Message; }
+            catch (Exception e) { result.Error = App.UserMessage(e); }
             return result;
         }
         internal static bool ValidArknights(string path)
@@ -235,7 +239,20 @@ namespace EndfieldSteamBridge
             string text = File.ReadAllText(info);
             return text.IndexOf("Hypergryph", StringComparison.OrdinalIgnoreCase) >= 0 && text.Contains("Arknights");
         }
-        internal static bool ArknightsReady(string launcher, string game)
-        { return GameChannel.IdentifyLauncher(launcher) == GameChannel.Official.Id && ValidArknights(game); }
+        internal static bool ArknightsReady(string launcher, string game, string channelId = null)
+        {
+            var channel = GameChannel.Get(channelId);
+            if (GameChannel.IdentifyLauncher(launcher) != channel.Id || !ValidArknights(game)) return false;
+            string folder = Path.GetDirectoryName(game);
+            string sdk = Path.Combine(folder, "u8_channel.dll");
+            foreach (var other in GameChannel.All)
+                if (other != channel && GameChannel.HasMarker(sdk, other.SdkMarker)) return false;
+            for (int i = 0; i < 4 && folder != null; i++, folder = Path.GetDirectoryName(folder))
+            {
+                string id = GameChannel.IdentifyLauncher(Path.Combine(folder, "Launcher.exe"));
+                if (id != null) return id == channel.Id;
+            }
+            return true;
+        }
     }
 }

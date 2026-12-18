@@ -45,7 +45,7 @@ namespace EndfieldSteamBridge
             }
             finally { DestroyEnvironmentBlock(environment); }
         }
-        private static void Check(bool result) { if (!result) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法保留 Steam 原有的运行权限。"); }
+        private static void Check(bool result) { if (!result) throw App.WithHint(new Win32Exception(Marshal.GetLastWin32Error(), "无法按原权限启动 Steam，请手动打开 Steam。")); }
         public void Dispose() { if (token != IntPtr.Zero) { CloseHandle(token); token = IntPtr.Zero; } }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct Startup
