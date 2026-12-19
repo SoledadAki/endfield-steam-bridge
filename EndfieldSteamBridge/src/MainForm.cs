@@ -70,7 +70,7 @@ namespace EndfieldSteamBridge
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 12, 0, 0), Margin = new Padding(0) };
             enable = MakeButton("一键载入国服", 190, true); restore = MakeButton("撤回载入国服", 190, false); sync = MakeButton("同步游戏更新", 150, false); refresh = MakeButton("重新检测", 126, false);
             actions.Controls.AddRange(new Control[] { enable, restore, sync, refresh }); layout.Controls.Add(actions, 0, 4);
-            enable.Click += async delegate { await Mutate(report => InstallService.Enable(current, report), "载入完成。等待 Steam 启动完成后，点击终末地的“开始游戏”。"); };
+            enable.Click += async delegate { await Mutate(report => InstallService.Enable(current, report, ShowConflict), "载入完成。等待 Steam 启动完成后，点击终末地的“开始游戏”。"); };
             restore.Click += async delegate { await Mutate(InstallService.Restore, "已撤回国服载入并恢复 Steam。等待客户端启动后，可检查游戏库按钮。"); };
             // The summary from the sync itself is the most useful outcome text.
             sync.Click += async delegate { await Mutate(InstallService.Sync, null); };
@@ -143,7 +143,7 @@ namespace EndfieldSteamBridge
             refresh.Enabled = chooseLauncher.Enabled = chooseGame.Enabled = server.Enabled = !value;
             bool stateExists = File.Exists(App.StatePath);
             enable.Enabled = !value && !stateExists && current != null && current.Account != null && current.Account.Known && current.Account.Owned && current.ClientReady;
-            restore.Enabled = !value && stateExists;
+            restore.Enabled = !value && stateExists && current != null && current.Installation != null;
             sync.Enabled = !value && stateExists && current != null && current.Installation != null && current.Installation.Phase == "enabled";
         }
         private async Task RefreshDetection()
@@ -164,11 +164,34 @@ namespace EndfieldSteamBridge
             launcher.Text = current.Launcher ?? launcher.Text; game.Text = current.Game ?? game.Text;
             client.Text = current.GameStatus ?? "等待 Steam 检测完成";
             var state = current.Installation;
-            installed.Text = state == null ? "尚未载入。原来的 Steam 游戏文件会保留。" : state.Phase != "enabled" ? "上次操作尚未完成，请点击“撤回载入国服”还原。"
+            installed.Text = state == null ? (File.Exists(App.StatePath) ? "无法读取载入记录，请保留备份。" : "尚未载入。原来的 Steam 游戏文件会保留。") : state.Phase != "enabled" ? "上次操作尚未完成，请点击“撤回载入国服”还原。"
                 : current.UpdatePending ? "已载入" + GameChannel.Get(state.ChannelId).Name + "  ·  Steam 提示有更新，请勿在 Steam 中下载" : "已载入" + GameChannel.Get(state.ChannelId).Name;
             installed.ForeColor = current.UpdatePending ? Color.FromArgb(162, 85, 30) : ink;
             status.Text = current.Error ?? (a == null || !a.Known ? "请确认 Steam 已在线登录，再点“重新检测”。" : !a.Owned ? "请先在 Steam 商店将终末地免费添加入库，再重新检测。"
                 : current.UpdatePending ? "游戏更新后请点击“同步游戏更新”跳过国际服下载，国服请在鹰角启动器中更新。操作时会重启 Steam。" : "操作时会重启 Steam，请先关闭游戏与启动器。");
+        }
+        private void ShowConflict(string directory)
+        {
+            if (InvokeRequired) { Invoke(new Action<string>(ShowConflict), directory); return; }
+            using (var dialog = new Form { Text = "请检查安装目录", Font = Font, BackColor = Color.White,
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink })
+            {
+                var panel = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(20) };
+                panel.Controls.Add(new Label { Text = "无法确认旧文件或安装记录，已保留原文件。", ForeColor = ink, AutoSize = true });
+                var path = new TextBox { Text = directory, ReadOnly = true, Width = 384, BorderStyle = BorderStyle.None,
+                    BackColor = Color.White, ForeColor = muted, Margin = new Padding(3, 10, 3, 20) };
+                panel.Controls.Add(path);
+                var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                var open = MakeButton("打开目录", 120, true); open.DialogResult = DialogResult.Retry;
+                var cancel = MakeButton("取消", 120, false); cancel.DialogResult = DialogResult.Cancel;
+                buttons.Controls.AddRange(new Control[] { open, cancel }); panel.Controls.Add(buttons);
+                dialog.Controls.Add(panel); dialog.CancelButton = cancel; dialog.ActiveControl = cancel;
+                var choice = dialog.ShowDialog(this);
+                if (choice == DialogResult.Retry && Directory.Exists(directory))
+                    Process.Start(new ProcessStartInfo("explorer.exe", Arguments.Quote(directory)) { UseShellExecute = false });
+            }
         }
         private async Task Mutate(Action<Action<string>> operation, string done)
         {
@@ -181,11 +204,13 @@ namespace EndfieldSteamBridge
                 await Task.Run(() => operation(report));
                 outcome = done ?? last; succeeded = true;
             }
+            catch (OperationCanceledException) { outcome = "已取消载入，未修改文件。"; }
             catch (Exception e) { outcome = App.UserMessage(e); MessageBox.Show(this, outcome, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Information); }
             finally
             {
                 if (current == null) current = new DetectionResult();
-                current.Installation = File.Exists(App.StatePath) ? App.Load<Installation>(App.StatePath) : null;
+                try { current.Installation = File.Exists(App.StatePath) ? App.Load<Installation>(App.StatePath) : null; }
+                catch (Exception) { current.Installation = null; outcome = "无法读取载入记录，请保留备份。"; }
                 if (succeeded) current.UpdatePending = false;
                 Populate(); status.Text = outcome; SetBusy(false);
             }

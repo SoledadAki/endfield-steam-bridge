@@ -40,6 +40,105 @@ namespace EndfieldSteamBridge
                 f.Write(index.ToArray()); f.Write(table.ToArray()); f.Write(new byte[] { 1, 2, 3, 4 }); f.Write(entry);
             }
         }
+        private static void RecoveryTests(string root, Metadata metadata)
+        {
+            string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "EndfieldBridge.exe");
+            string pref = Path.Combine(root, "preferences.json");
+            File.WriteAllText(pref, "{bad");
+            Check(Detection.SavedPaths(pref) == null && File.ReadAllText(pref) == "{bad", "broken path preferences ignored without erasing them");
+            App.Save(pref, new RuntimeConfig { ChannelId = "removed" });
+            Check(Detection.SavedPaths(pref) == null, "unknown saved channel does not block fresh setup");
+            {
+                string steam = Path.Combine(root, "empty-restore");
+                string manifest = Path.Combine(steam, "steamapps", "appmanifest_4732690.acf");
+                var files = new InstallFiles(Path.Combine(steam, "data"));
+                var state = files.Prepare(steam, manifest, exe, metadata, 42, false);
+                files.Commit(state);
+                File.Delete(Path.Combine(state.BridgeDirectory, "Endfield.exe"));
+                File.Delete(Path.Combine(state.BridgeDirectory, ".endfield-steam-bridge"));
+                files.Restore(state);
+                Check(!Directory.Exists(state.BridgeDirectory) && !File.Exists(manifest), "restore accepts an empty bridge folder");
+                File.WriteAllText(manifest, "external");
+                Throws(() => files.Restore(state), "resumed restore stops on new Steam record");
+                Check(File.ReadAllText(manifest) == "external", "new Steam record preserved across restore retry");
+            }
+            for (int mode = 0; mode < 5; mode++) {
+                string steam = Path.Combine(root, "auto" + mode), home = Path.Combine(steam, "data");
+                string manifest = Path.Combine(steam, "steamapps", "appmanifest_4732690.acf");
+                string directory = InstallFiles.BridgePath(manifest);
+                var files = new InstallFiles(home);
+                if (mode == 0) Directory.CreateDirectory(directory);
+                else {
+                    var old = files.Prepare(steam, manifest, exe, metadata, 42, false);
+                    files.Commit(old);
+                    string marker = Path.Combine(directory, ".endfield-steam-bridge");
+                    File.WriteAllText(marker, "invalid");
+                    Throws(() => files.Restore(old), "invalid marker blocks restore before Steam changes");
+                    Check(File.Exists(manifest) && old.Phase == "enabled", "failed restore keeps manifest and state");
+                    File.WriteAllText(marker, old.Token);
+                    if (mode == 1) Directory.Move(Path.Combine(home, "backups"), Path.Combine(home, "offline"));
+                    if (mode == 2 || mode == 3) {
+                        File.Delete(marker); File.Delete(Path.Combine(directory, "Endfield.exe")); Directory.Delete(directory);
+                        if (mode == 3) {
+                            files.Sync(old, new Metadata { Executable = "Endfield.exe", Build = "456", Depots = metadata.Depots }, exe);
+                            Check(File.Exists(marker) && File.Exists(Path.Combine(directory, "Endfield.exe")), "sync rebuilds missing managed folder");
+                            Check(File.ReadAllText(manifest) == File.ReadAllText(old.ManagedManifestBackup), "sync refreshes recovery copy");
+                        }
+                    }
+                    if (mode == 4) {
+                        File.WriteAllText(Path.Combine(directory, "foreign.txt"), "unrelated");
+                        files.Restore(old); files.FinishRestore();
+                        Throws(() => files.RepairOriginal(directory, manifest, 42), "unrelated files remain protected on re-enable");
+                        continue;
+                    }
+                    File.Delete(files.StatePath);
+                }
+                Check(InstallFiles.NeedsRepair(manifest), "auto recovery detected mode=" + mode);
+                var state = files.Prepare(steam, manifest, exe, metadata, 42, false, repair: true);
+                files.Commit(state);
+                Check(!state.WasInstalled && (mode == 2 || Directory.Exists(state.RepairBackup)), "old bridge not treated as real client mode=" + mode);
+                files.Restore(state); files.FinishRestore();
+                Check(!File.Exists(manifest), "restore does not reinstate stale bridge mode=" + mode);
+            }
+        }
+        private static void RepairTests(string root, Metadata metadata)
+        {
+            string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "EndfieldBridge.exe");
+            for (int mode = 0; mode < 3; mode++) {
+                string steam = Path.Combine(root, "repair" + mode), home = Path.Combine(steam, "data");
+                string manifest = Path.Combine(steam, "steamapps", "appmanifest_4732690.acf");
+                Directory.CreateDirectory(Path.GetDirectoryName(manifest));
+                string original = "\"AppState\" { \"appid\" \"4732690\" \"installdir\" \"Original\" }";
+                if (mode == 1) File.WriteAllText(manifest, original);
+                var files = new InstallFiles(home);
+                var old = files.Prepare(steam, manifest, exe, metadata, 42, false);
+                files.Commit(old); File.Delete(files.StatePath);
+                if (mode == 2) File.Delete(manifest);
+                string marker = Path.Combine(old.BridgeDirectory, ".endfield-steam-bridge");
+                string extra = Path.Combine(old.BridgeDirectory, "notes.txt");
+                Func<Installation> repair = () => files.Prepare(steam, manifest, exe, metadata, 42, false, repair: true);
+                Throws(() => files.Prepare(steam, manifest, exe, metadata, 42, false), "no folder replacement outside recovery path");
+                File.WriteAllText(extra, "preserve");
+                Throws(() => repair(), "unknown file blocks repair");
+                Check(File.ReadAllText(extra) == "preserve" && !File.Exists(files.StatePath), "refusal preserves unrelated data");
+                File.Delete(extra); File.WriteAllText(marker, "bad");
+                Throws(() => repair(), "invalid marker blocks repair"); File.WriteAllText(marker, old.Token);
+                if (mode != 2) Throws(() => files.Prepare(steam, manifest, exe, metadata, 43, false, repair: true), "other account blocked");
+                Throws(() => files.Prepare(steam, manifest, exe + ".missing", metadata, 42, false, repair: true), "failed repair rolls back");
+                Check(File.ReadAllText(marker) == old.Token && File.Exists(manifest) == (mode != 2), "rollback restores old directory and manifest");
+                if (mode == 1) {
+                    string hidden = old.ManagedManifestBackup + ".hidden";
+                    File.Move(old.ManagedManifestBackup, hidden);
+                    Throws(() => repair(), "missing backup match blocks repair");
+                    File.Move(hidden, old.ManagedManifestBackup);
+                }
+                var state = repair(); files.Commit(state);
+                Check(File.ReadAllText(Path.Combine(state.RepairBackup, ".endfield-steam-bridge")) == old.Token, "old files retained separately");
+                Check(state.WasInstalled == (mode == 1), "orphan manifest never promoted to original");
+                files.Restore(state); files.FinishRestore();
+                Check(mode == 1 ? File.ReadAllText(manifest) == original : !File.Exists(manifest), "restore returns pre-bridge Steam state");
+            }
+        }
         private static int Main(string[] args)
         {
             if (args.Length == 2 && args[0] == "--run-task") { ScheduledTasks.Run(args[1]); return 0; }
@@ -91,6 +190,8 @@ namespace EndfieldSteamBridge
                 Check(Arguments.Quote(@"C:\a b\") == "\"C:\\a b\\\\\"", "Windows trailing slash quoting");
                 string exe = Path.Combine(root, "source.exe"); File.WriteAllBytes(exe, new byte[] { 77, 90, 1, 2 });
                 var metadata = new Metadata { Executable = "Endfield.exe", Build = "123", Depots = new Dictionary<string, string> { { "4732691", "987" } } };
+                RecoveryTests(root, metadata);
+                RepairTests(root, metadata);
                 for (int mode = 0; mode < 5; mode++)
                 {
                     string steam = Path.Combine(root, "Steam " + mode), home = Path.Combine(root, "data " + mode);

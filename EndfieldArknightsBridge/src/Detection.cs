@@ -200,6 +200,23 @@ namespace EndfieldSteamBridge
             catch (InvalidDataException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
         }
+        internal static RuntimeConfig SavedPaths(string path)
+        {
+            if (!File.Exists(path)) return null;
+            try {
+                var config = App.Load<RuntimeConfig>(path);
+                if (config == null) return null;
+                GameChannel.Get(config.ChannelId);
+#if DUAL_GAME
+                GameChannel.Get(config.ArknightsChannelId);
+#endif
+                return config;
+            }
+            catch (ArgumentException) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (InvalidDataException) { return null; }
+            catch (FormatException) { return null; }
+        }
         public static DetectionResult Scan(string launcher, string game, string channelId = null, string arkId = null, string arkLauncher = null, string arkGame = null)
         {
             var result = new DetectionResult();
@@ -208,7 +225,7 @@ namespace EndfieldSteamBridge
                 GameChannel.RequireSupported(channelId);
                 if (File.Exists(App.StatePath)) result.Installation = App.Load<Installation>(App.StatePath);
                 result.SteamRoot = FindSteam(); result.Account = SteamAccount.ProbeIsolated(result.SteamRoot);
-                RuntimeConfig config = File.Exists(App.ConfigPath) ? App.Load<RuntimeConfig>(App.ConfigPath) : null;
+                RuntimeConfig config = SavedPaths(App.ConfigPath);
                 var channel = GameChannel.Get(channelId); result.ChannelId = channel.Id;
                 bool sameChannel = config != null && (String.IsNullOrEmpty(config.ChannelId) || config.ChannelId == channel.Id);
                 result.Launcher = launcher ?? (sameChannel && ValidLauncher(config.Launcher) ? config.Launcher : FindLauncher(channel.Id));

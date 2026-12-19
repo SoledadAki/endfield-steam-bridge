@@ -25,7 +25,7 @@ namespace EndfieldSteamBridge
             if (error is TimeoutException) return "等待超时，请重试。";
             return "请重试。若仍未成功，请反馈出错前的操作。";
         }
-        public const string Version = "0.3.0";
+        public const string Version = "0.3.2";
         public const uint AppId = 4732690;
         public static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EndfieldSteamBridge");
@@ -38,9 +38,11 @@ namespace EndfieldSteamBridge
         public static void Save(string path, object value)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string temp = path + ".tmp";
-            File.WriteAllText(temp, Json.Serialize(value), new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                File.WriteAllText(temp, Json.Serialize(value), new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
+            } finally { if (File.Exists(temp)) File.Delete(temp); }
         }
         public static void ExtractFrontend()
         {
@@ -76,6 +78,7 @@ namespace EndfieldSteamBridge
         public string ManifestPath { get; set; }
         public string OriginalManifestBackup { get; set; }
         public string PreviousManifestBackup { get; set; }
+        public string RepairBackup { get; set; }
         public string BridgeDirectory { get; set; }
         public string Token { get; set; }
         public string TaskName { get; set; }

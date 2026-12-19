@@ -2,22 +2,22 @@
 
 通过 Steam 启动已有的国服客户端，无需下载 Steam 国际服。支持 Steam 游玩时长、Shift+Tab 叠加层和 F12 截图。
 
-## 下载 v0.3.0
+## 下载 v0.3.2
 
-标准版与双游戏版在同一个 [Release](https://github.com/SoledadAki/endfield-steam-bridge/releases/tag/v0.3.0) 中发布，按需下载一个即可。
+标准版与双游戏版在同一个 [Release](https://github.com/SoledadAki/endfield-steam-bridge/releases/tag/v0.3.2) 中发布，按需下载一个即可。
 
 | 版本 | 支持的游戏 | 下载 |
 | --- | --- | --- |
-| 标准版 | 终末地官服 / Bilibili 服 | [标准版](https://github.com/SoledadAki/endfield-steam-bridge/releases/download/v0.3.0/EndfieldSteamBridge_v0.3.0_standard.zip) |
-| 双游戏版 | 终末地 + 明日方舟（各自可选官服 / Bilibili 服） | [双游戏版](https://github.com/SoledadAki/endfield-steam-bridge/releases/download/v0.3.0/EndfieldSteamBridge_v0.3.0_dual.zip) |
+| 标准版 | 终末地官服 / Bilibili 服 | [标准版](https://github.com/SoledadAki/endfield-steam-bridge/releases/download/v0.3.2/EndfieldSteamBridge_v0.3.2_standard.zip) |
+| 双游戏版 | 终末地 + 明日方舟（各自可选官服 / Bilibili 服） | [双游戏版](https://github.com/SoledadAki/endfield-steam-bridge/releases/download/v0.3.2/EndfieldSteamBridge_v0.3.2_dual.zip) |
 
 标准版运行 `EndfieldSteamBridge.exe`，双游戏版运行 `EndfieldArknightsBridge.exe`。两个版本均为 Windows x64 程序包。
 
-## v0.3.0 更新内容
+## v0.3.2 更新内容
 
-1.双游戏版现支持分别为终末地和明日方舟选择官服或 Bilibili 服，各自指定启动器与客户端路径，并在选游戏界面显示对应渠道。
+1.载入时会自动检测并备份残留的旧桥接目录（无需手动删除）；旧目录已被删除时也会尝试核对 Steam 记录和本地备份。遇到陌生文件或无法核实的记录会停下并提供“打开目录”按钮。
 
-2.修复以及优化了一些已知问题
+2.修复旧配置或异常配置导致检测出错的问题。
 
 ## 使用方法
 
