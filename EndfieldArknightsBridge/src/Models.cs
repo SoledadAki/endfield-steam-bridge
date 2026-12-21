@@ -25,7 +25,7 @@ namespace EndfieldSteamBridge
             if (error is TimeoutException) return "等待超时，请重试。";
             return "请重试。若仍未成功，请反馈出错前的操作。";
         }
-        public const string Version = "0.3.2";
+        public const string Version = "0.3.3";
         public const uint AppId = 4732690;
         public static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EndfieldSteamBridge");

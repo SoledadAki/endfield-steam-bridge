@@ -18,7 +18,7 @@ using System.Windows.Forms;
 // owns launcher/overlay operations when Steam itself is not elevated.
 namespace EndfieldSteamBridge
 {
-internal static class BridgeRuntime
+internal static partial class BridgeRuntime
 {
     private static readonly string Root = App.Home;
     private static RuntimeConfig Config;
@@ -34,6 +34,7 @@ internal static class BridgeRuntime
 
     internal sealed class Request
     {
+        internal readonly QuietStart Quiet = new QuietStart();
         public bool Delegated { get; set; }
         public int BrokerPid { get; set; }
         public long BrokerStartTicks { get; set; }
@@ -390,6 +391,7 @@ internal static class BridgeRuntime
                             string state = cdp.Evaluate(Channel.StartScript(DateTime.UtcNow >= nextClick));
 #endif
                             if (state != lastState) { Log("assist", "按钮状态：" + state); lastState = state; }
+                            request.Quiet.Observe(state);
                             if (state == "wrong-page") break;
                             if (state.StartsWith("update:"))
                             {
@@ -440,6 +442,9 @@ internal static class BridgeRuntime
         int windowPid = 0;
         var nextScan = DateTime.MinValue;
         bool retired = false;
+        var elapsed = Stopwatch.StartNew();
+        var quiet = request.Quiet;
+        quiet.Hide(owned, Launcher, Game);
         while (BridgeAlive(request))
         {
             if (DateTime.UtcNow >= nextScan)
@@ -456,10 +461,21 @@ internal static class BridgeRuntime
                         retired = true;
                     }
                 }
-                nextScan = DateTime.UtcNow.AddSeconds(retired ? 10 : 1);
+                nextScan = DateTime.UtcNow.AddMilliseconds(retired ? 10000 :
+                    (quiet != null && elapsed.ElapsedMilliseconds < 3000 ? 250 : 1000));
             }
-            Thread.Sleep(500);
+            if (quiet != null)
+            {
+                if (retired || quiet.NeedsWindow(elapsed.ElapsedMilliseconds, windowPid != 0))
+                {
+                    quiet.Restore(owned, Launcher, Game);
+                    quiet = null; // Never hide the window again after handing it to the player.
+                }
+                else quiet.Hide(owned, Launcher, Game);
+            }
+            Thread.Sleep(quiet == null ? 500 : (elapsed.ElapsedMilliseconds < 3000 ? 40 : 150));
         }
+        if (quiet != null) quiet.Restore(owned, Launcher, Game);
         Log("watch", "桥接已结束，清理本轮残留进程。");
         TrackSession(owned);
         CloseOwnedLaunchers(owned);
@@ -762,6 +778,7 @@ internal static class BridgeRuntime
     private static extern bool CloseHandle(IntPtr handle);
     private static void Status(Request request, string state, string message)
     {
+        request.Quiet.Observe(state);
         WriteJson(StatusPath, new { id = request.Id, state = state });
         Log("assist", message);
     }

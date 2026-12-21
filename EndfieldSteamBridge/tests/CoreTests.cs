@@ -171,6 +171,20 @@ namespace EndfieldSteamBridge
                 Check(ScheduledTasks.TaskHint(new System.Runtime.InteropServices.COMException("details", unchecked((int)0x80041315))).Contains("启用"), "task hint gives next step");
                 Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("service unavailable", unchecked((int)0x80041315))).Contains("任务计划程序"), "scheduler service failure gives actionable advice");
                 Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("unspecified", unchecked((int)0x80004005))).Contains("0x80004005"), "scheduler preserves original HRESULT");
+                var quiet = new BridgeRuntime.QuietStart();
+                Check(!quiet.NeedsWindow(0, false) && quiet.NeedsWindow(15000, false), "quiet by default, reveal stalled launcher");
+                quiet.Observe("clicked");
+                Check(!quiet.NeedsWindow(14000, false) && !quiet.NeedsWindow(55000, false), "allow slow game after click");
+                Check(quiet.NeedsWindow(59000, false) && !quiet.NeedsWindow(59000, true), "restore only when game window missing");
+                quiet = new BridgeRuntime.QuietStart(); quiet.Observe("covered");
+                Check(!quiet.NeedsWindow(0, false) && quiet.NeedsWindow(2000, false), "persistent prompt reveals launcher");
+                quiet.Observe("ready"); Check(!quiet.NeedsWindow(2500, false), "short obstruction resets");
+                foreach (var reason in new[] { "manual", "updating" }) {
+                    quiet = new BridgeRuntime.QuietStart(); quiet.Observe(reason);
+                    Check(quiet.NeedsWindow(1, false), "immediate handoff " + reason);
+                }
+                foreach (var windowName in new[] { "Launcher", "Games", "QtWebEngineProcess", "Endfield", "Arknights" })
+                    Check(BridgeRuntime.QuietStart.Eligible(@"C:\HG\" + windowName + ".exe", @"C:\HG\Launcher.exe", @"C:\HG\Game\Endfield.exe") == (windowName == "Launcher" || windowName == "Games"), "quiet window filter " + windowName);
                 Check(BridgeRuntime.AcceptSteamLaunch("4732690", null, false), "accept normal Steam app identity");
                 Check(BridgeRuntime.AcceptSteamLaunch(null, "4732690", false), "accept SteamGameId when SteamAppId is missing");
                 Check(BridgeRuntime.AcceptSteamLaunch("0", "4732690", false), "accept SteamGameId when SteamAppId is zero");
