@@ -63,7 +63,7 @@ internal static partial class BridgeRuntime
         if (!AcceptSteamLaunch(appId, gameId, installedBridge))
             throw App.WithHint(new InvalidOperationException("请打开 Endfield Steam Bridge 重新载入游戏。"));
         bool created;
-        using (var mutex = new Mutex(true, @"Local\SteamEndfieldCNBridge", out created))
+        using (var mutex = new Mutex(true, SessionMutex, out created))
         {
             if (!created) return 0;
 #if DUAL_GAME
@@ -79,6 +79,7 @@ internal static partial class BridgeRuntime
             bool administrator = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
             Log("launch", "前端管理员权限=" + administrator);
             if (!administrator) return DelegateLaunch();
+            RestoreNormalPriority();
             return Bridge();
         }
     }
@@ -158,7 +159,10 @@ internal static partial class BridgeRuntime
                 missingBroker = true;
             }
             if (!brokerStarted && DateTime.UtcNow >= deadline) throw App.WithHint(new TimeoutException("启动超时，请重试。若仍超时，请重新载入游戏。"));
-            Thread.Sleep(brokerStarted ? 500 : 200);
+            // Read terminal status after helper exit. Keep a bounded fallback for
+            // restricted handles and helpers delayed during shutdown.
+            if (!brokerStarted || missingBroker) Thread.Sleep(200);
+            else if (WaitForProcess(brokerPid, brokerTicks, 30000) == ExitWait.Unavailable) Thread.Sleep(2000);
         }
     }
     private static int DelegatedAssist(Request request)
@@ -285,6 +289,7 @@ internal static partial class BridgeRuntime
                     ownedLaunchers[launcher.Id] = launcher.StartTime.ToUniversalTime().Ticks;
                     request.LauncherPid = launcher.Id;
                     request.LauncherStartTicks = ownedLaunchers[launcher.Id];
+                    NormalizeOwned(request.LauncherPid, request.LauncherStartTicks, Launcher);
                     WriteJson(RequestPath, request);
                     Log("bridge", "打开" + Channel.Name + "启动器 PID=" + launcher.Id);
                 }
@@ -312,7 +317,7 @@ internal static partial class BridgeRuntime
             Log("bridge", "检测到国服游戏，跟踪游玩时长。");
             gameObserved = true;
             // The out-of-tree watcher owns launcher cleanup and overlay checks.
-            while (GameRunning()) Thread.Sleep(1000);
+            WaitForGames();
             Log("bridge", "国服已退出，结束 Steam 本次运行。");
             return 0;
         }
@@ -441,6 +446,9 @@ internal static partial class BridgeRuntime
         var stable = new Stopwatch();
         int windowPid = 0;
         var nextScan = DateTime.MinValue;
+        var gameSeen = new Stopwatch();
+        int checkedPid = 0;
+        string priorityCheck = "unverified";
         bool retired = false;
         var elapsed = Stopwatch.StartNew();
         var quiet = request.Quiet;
@@ -452,17 +460,31 @@ internal static partial class BridgeRuntime
                 TrackSession(owned);
                 int pid = ReadyGameWindow(owned);
                 if (pid != windowPid) { stable.Restart(); windowPid = pid; }
-                if (pid != 0)
+                int gamePid = pid != 0 ? pid : GamePid();
+                if (gamePid == 0) gameSeen.Reset();
+                else if (!gameSeen.IsRunning) gameSeen.Start();
+                // Correct inherited priority as soon as the game is identified,
+                // not after loading. Never keep enforcing it during gameplay.
+                long gameTicks;
+                if (gamePid != 0 && gamePid != checkedPid && owned.TryGetValue(gamePid, out gameTicks))
                 {
-                    RemoveLauncherOverlay(owned);
-                    if (!retired && stable.ElapsedMilliseconds >= 5000 && ReadyGameWindow(owned) == pid)
-                    {
-                        CloseOwnedLaunchers(owned, true);
-                        retired = true;
-                    }
+                    priorityCheck = NormalizeOwned(gamePid, gameTicks, Game);
+                    if (priorityCheck != "unverified") checkedPid = gamePid;
                 }
-                nextScan = DateTime.UtcNow.AddMilliseconds(retired ? 10000 :
-                    (quiet != null && elapsed.ElapsedMilliseconds < 3000 ? 250 : 1000));
+                if (EndStartupChecks(pid, stable.ElapsedMilliseconds, gameSeen.ElapsedMilliseconds))
+                {
+                    bool stableWindow = pid != 0 && stable.ElapsedMilliseconds >= 5000 && ReadyGameWindow(owned) == pid;
+                    if (stableWindow)
+                    {
+                        RemoveLauncherOverlay(owned);
+                        CloseOwnedLaunchers(owned, true);
+                    }
+                    // If the game has no identifiable window, leave the launcher alone.
+                    SavePerformance(Path.Combine(Root, "performance.json"), gamePid, stableWindow, LauncherProcesses().Count,
+                        checkedPid == gamePid ? priorityCheck : "unverified");
+                    retired = true;
+                }
+                nextScan = DateTime.UtcNow.AddMilliseconds(quiet != null && elapsed.ElapsedMilliseconds < 3000 ? 250 : 1000);
             }
             if (quiet != null)
             {
@@ -472,6 +494,14 @@ internal static partial class BridgeRuntime
                     quiet = null; // Never hide the window again after handing it to the player.
                 }
                 else quiet.Hide(owned, Launcher, Game);
+            }
+            if (retired)
+            {
+                // Steam Stop ends the frontend. No process tree, window or overlay
+                // enumeration while playing; take one last snapshot during cleanup.
+                if (WaitForProcess(request.Pid, request.StartTicks, Timeout.Infinite) != ExitWait.Exited)
+                    while (BridgeAlive(request)) Thread.Sleep(1000);
+                break;
             }
             Thread.Sleep(quiet == null ? 500 : (elapsed.ElapsedMilliseconds < 3000 ? 40 : 150));
         }
@@ -734,16 +764,16 @@ internal static partial class BridgeRuntime
         catch (ManagementException error) { Log("bridge", "叠加层状态检查失败：" + error.Message); }
         catch (System.ComponentModel.Win32Exception error) { Log("bridge", "叠加层收尾失败：" + error.Message); }
     }
-    private static bool GameRunning()
+    private static bool GameRunning() { return GamePid() != 0; }
+    private static int GamePid()
     {
         int self; using (var current = Process.GetCurrentProcess()) self = current.Id;
+        int found = 0;
         foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Game)))
             using (process)
-            {
-                if (process.Id == self) continue;
-                if (String.Equals(ImagePath(process.Id), Game, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-        return false;
+                if (found == 0 && process.Id != self && String.Equals(ImagePath(process.Id), Game, StringComparison.OrdinalIgnoreCase))
+                    found = process.Id;
+        return found;
     }
     private static string ImagePath(int processId)
     {

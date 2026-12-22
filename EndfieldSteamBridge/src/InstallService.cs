@@ -414,11 +414,15 @@ namespace EndfieldSteamBridge
             {
                 if (!created) return 0;
                 string attempted = null; var retry = DateTime.MinValue;
-                while (File.Exists(App.StatePath))
+                while (true)
                 {
                     Thread.Sleep(3000);
                     try
                     {
+                        // Do not hold the frontend's mutex across a sleep: that
+                        // would keep the session alive and block the next launch.
+                        if (SessionActive(BridgeRuntime.SessionMutex)) continue;
+                        if (!File.Exists(App.StatePath)) break;
                         var state = App.Load<Installation>(App.StatePath);
                         if (state.TaskName != App.TaskName) return 0;
                         string target;
@@ -432,6 +436,13 @@ namespace EndfieldSteamBridge
                 }
             }
             return 0;
+        }
+        internal static bool SessionActive(string name)
+        {
+            Mutex session;
+            if (!Mutex.TryOpenExisting(name, System.Security.AccessControl.MutexRights.Synchronize, out session)) return false;
+            session.Dispose();
+            return true;
         }
         private static bool Busy()
         {

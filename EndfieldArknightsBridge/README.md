@@ -2,7 +2,7 @@
 
 通过 Steam《终末地》入口选择启动终末地或明日方舟，两款游戏可分别指定官服或 B 服。两款游戏的时长与截图统一归入 Steam《终末地》。
 
-在 Releases 下载 `EndfieldSteamBridge_v0.3.3_dual.zip`（双游戏版），解压后以管理员身份运行 `EndfieldArknightsBridge.exe`。
+在 Releases 下载 `EndfieldSteamBridge_v0.3.4_dual.zip`（双游戏版），解压后以管理员身份运行 `EndfieldArknightsBridge.exe`。
 
 先将终末地加入 Steam 库，安装并登录对应国服客户端。退出游戏和鹰角启动器后，分别选择两款游戏的服务器并确认各自的启动器与客户端路径，点击“一键载入双游戏”。之后从 Steam 开始游戏。检测到启动器后会尝试补全客户端路径，未识别到时可手动选择。
 
@@ -15,6 +15,12 @@ Steam 使用普通权限或管理员权限均可。游戏由管理员辅助程�
 升级、切换服务器或切换版本前，先在新版中点击“撤回载入国服”，再重新载入。撤回支持旧版记录，并恢复旧版曾修改的 Steam 启动设置。
 
 Windows 10/11 x64，.NET Framework 4.8。MIT 开源协议。
+
+## v0.3.4 游玩性能
+
+本轮启动的游戏进程若为“低”或“低于正常”，工具会在确认进程归属后尝试调回“正常”，不设置高优先级。游戏窗口稳定后，停止定期扫描进程树和叠加层，游玩期间暂停更新检查。
+
+如遇卡顿，可按 Win+R 输入 `%LOCALAPPDATA%\EndfieldSteamBridge`，查看 `performance.json`。请核对时间是否为本次启动。`priorityCheck` 为启动时的检查结果，`gamePriority` 为稍后读取的实际优先级；`unverified` 表示未确认归属，`Unknown` 表示无法读取。文件仅保留最近一次检查结果，不自动上传。
 
 ## v0.3.2 旧安装修复
 

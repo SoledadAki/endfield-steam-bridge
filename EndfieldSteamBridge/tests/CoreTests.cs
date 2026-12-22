@@ -139,8 +139,46 @@ namespace EndfieldSteamBridge
                 Check(mode == 1 ? File.ReadAllText(manifest) == original : !File.Exists(manifest), "restore returns pre-bridge Steam state");
             }
         }
+        private static void PerformanceTests(string root)
+        {
+            string name = @"Local\Bridge-test-" + Guid.NewGuid().ToString("N");
+            using (var session = new System.Threading.Mutex(true, name))
+                Check(InstallService.SessionActive(name), "pause updates during session");
+            Check(!InstallService.SessionActive(name), "watcher does not retain session lock");
+            Check(!BridgeRuntime.EndStartupChecks(2, 4999, 5000) && BridgeRuntime.EndStartupChecks(2, 5000, 5000), "stable game retires startup scans");
+            Check(!BridgeRuntime.EndStartupChecks(0, 65000, 0) && BridgeRuntime.EndStartupChecks(0, 0, 60000), "updates can wait; missing game window has bounded scans");
+            foreach (System.Diagnostics.ProcessPriorityClass level in Enum.GetValues(typeof(System.Diagnostics.ProcessPriorityClass)))
+                Check(BridgeRuntime.LowPriority((uint)level) == (level == System.Diagnostics.ProcessPriorityClass.Idle || level == System.Diagnostics.ProcessPriorityClass.BelowNormal), "priority policy " + level);
+            string executable = typeof(CoreTests).Assembly.Location;
+            using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, name + "-done"))
+            using (var child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable, "--test-child " + name + "-done") { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                try
+                {
+                    long ticks = child.StartTime.ToUniversalTime().Ticks;
+                    Check(BridgeRuntime.WaitForProcess(child.Id, ticks + 1, 0) == BridgeRuntime.ExitWait.Unavailable, "refuse recycled pid");
+                    Check(BridgeRuntime.WaitForProcess(child.Id, ticks, 30) == BridgeRuntime.ExitWait.Running, "live process wait timeout");
+                    child.PriorityClass = System.Diagnostics.ProcessPriorityClass.BelowNormal;
+                    Check(BridgeRuntime.NormalizeOwned(child.Id, ticks + 1, executable) == "unverified", "skip priority for stale process");
+                    Check(BridgeRuntime.NormalizeOwned(child.Id, ticks, executable + ".other") == "unverified" && BridgeRuntime.ReadPriority(child.Id) == "BelowNormal", "never change unrelated process");
+                    Check(BridgeRuntime.NormalizeOwned(child.Id, ticks, executable) == "BelowNormal -> Normal", "correct inherited below-normal priority");
+                    child.PriorityClass = System.Diagnostics.ProcessPriorityClass.Idle;
+                    Check(BridgeRuntime.NormalizeOwned(child.Id, ticks, executable) == "Idle -> Normal", "correct inherited idle priority");
+                    Check(BridgeRuntime.NormalizeOwned(child.Id, ticks, executable) == "Normal", "normal needs no change");
+                    string report = Path.Combine(root, "performance.json");
+                    BridgeRuntime.SavePerformance(report, child.Id, true, 0, "Normal");
+                    string json = File.ReadAllText(report);
+                    Check(json.Contains("Normal") && !json.Contains(root), "minimal local priority diagnostic");
+                    using (var timer = new System.Threading.Timer(delegate { signal.Set(); }, null, 200, System.Threading.Timeout.Infinite))
+                        Check(BridgeRuntime.WaitForProcess(child.Id, ticks, 5000) == BridgeRuntime.ExitWait.Exited, "process exit wakes waiting bridge");
+                }
+                finally { signal.Set(); child.WaitForExit(5000); }
+            }
+        }
         private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--test-child")
+                using (var done = System.Threading.EventWaitHandle.OpenExisting(args[1])) return done.WaitOne(10000) ? 0 : 1;
             if (args.Length == 2 && args[0] == "--run-task") { ScheduledTasks.Run(args[1]); return 0; }
             if (args.Length >= 1 && args[0] == "--scheduler-smoke") return SchedulerSmoke(args.Length == 2 ? args[1] : null);
             if (args.Length == 2 && args[0] == "--export-scripts")
@@ -171,6 +209,7 @@ namespace EndfieldSteamBridge
                 Check(ScheduledTasks.TaskHint(new System.Runtime.InteropServices.COMException("details", unchecked((int)0x80041315))).Contains("启用"), "task hint gives next step");
                 Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("service unavailable", unchecked((int)0x80041315))).Contains("任务计划程序"), "scheduler service failure gives actionable advice");
                 Check(ScheduledTasks.Describe("创建", new System.Runtime.InteropServices.COMException("unspecified", unchecked((int)0x80004005))).Contains("0x80004005"), "scheduler preserves original HRESULT");
+                PerformanceTests(root);
                 var quiet = new BridgeRuntime.QuietStart();
                 Check(!quiet.NeedsWindow(0, false) && quiet.NeedsWindow(15000, false), "quiet by default, reveal stalled launcher");
                 quiet.Observe("clicked");
