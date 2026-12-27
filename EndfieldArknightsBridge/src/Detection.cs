@@ -91,18 +91,34 @@ namespace EndfieldSteamBridge
                 "；注册表：" + (registered.Count == 0 ? "无" : String.Join("，", registered.Distinct()));
         }
         public static bool Same(string a, string b) { return a != null && b != null && String.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
-        public static string FindLauncher(string channelId)
+        private const string ArkBiliCode = "Ae1Pa3Oi2PRHpLAP";
+        private static string IdentifyArkLauncher(string path)
         {
-            var channel = GameChannel.Get(channelId);
-            using (var key = Registry.ClassesRoot.OpenSubKey(@"hypergryphlauncher-" + channel.LauncherCode + @"\shell\open\command"))
+            return GameChannel.IdentifyLauncher(path) ??
+                (ValidLauncher(path) && GameChannel.HasMarker(path, ArkBiliCode) ? GameChannel.Bilibili.Id : null);
+        }
+        private static string RegisteredLauncher(GameChannel channel, string code)
+        {
+            using (var key = Registry.ClassesRoot.OpenSubKey(@"hypergryphlauncher-" + code + @"\shell\open\command"))
             {
                 string value = key == null ? "" : Convert.ToString(key.GetValue(""));
                 if (value.StartsWith("\""))
                 {
                     int end = value.IndexOf('"', 1);
-                    if (end > 1 && GameChannel.IdentifyLauncher(value.Substring(1, end - 1)) == channel.Id) return value.Substring(1, end - 1);
+                    if (end > 1) {
+                        string path = value.Substring(1, end - 1);
+                        string id = code == ArkBiliCode ? IdentifyArkLauncher(path) : GameChannel.IdentifyLauncher(path);
+                        if (id == channel.Id) return path;
+                    }
                 }
             }
+            return null;
+        }
+        public static string FindLauncher(string channelId)
+        {
+            var channel = GameChannel.Get(channelId);
+            string registered = RegisteredLauncher(channel, channel.LauncherCode);
+            if (registered != null) return registered;
             foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
                 foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
                     using (var root = RegistryKey.OpenBaseKey(hive, view))
@@ -235,8 +251,9 @@ namespace EndfieldSteamBridge
                 var ark = GameChannel.Get(arkId);
                 result.ArknightsChannelId = ark.Id;
                 bool reuse = config != null && GameChannel.Get(config.ArknightsChannelId) == ark;
-                result.ArknightsLauncher = arkLauncher ?? (reuse && GameChannel.IdentifyLauncher(config.ArknightsLauncher) == ark.Id
-                    ? config.ArknightsLauncher : channel == ark && ValidLauncher(result.Launcher) ? result.Launcher : FindLauncher(ark.Id));
+                result.ArknightsLauncher = arkLauncher ?? (reuse && IdentifyArkLauncher(config.ArknightsLauncher) == ark.Id
+                    ? config.ArknightsLauncher : channel == ark && ValidLauncher(result.Launcher) ? result.Launcher :
+                        (ark == GameChannel.Bilibili ? RegisteredLauncher(ark, ArkBiliCode) : null) ?? FindLauncher(ark.Id));
                 result.ArknightsGame = arkGame ?? (reuse ? config.ArknightsGame : null);
                 if (arkGame == null && !ValidArknights(result.ArknightsGame) && result.ArknightsLauncher != null)
                 {
@@ -259,14 +276,14 @@ namespace EndfieldSteamBridge
         internal static bool ArknightsReady(string launcher, string game, string channelId = null)
         {
             var channel = GameChannel.Get(channelId);
-            if (GameChannel.IdentifyLauncher(launcher) != channel.Id || !ValidArknights(game)) return false;
+            if (IdentifyArkLauncher(launcher) != channel.Id || !ValidArknights(game)) return false;
             string folder = Path.GetDirectoryName(game);
             string sdk = Path.Combine(folder, "u8_channel.dll");
             foreach (var other in GameChannel.All)
                 if (other != channel && GameChannel.HasMarker(sdk, other.SdkMarker)) return false;
             for (int i = 0; i < 4 && folder != null; i++, folder = Path.GetDirectoryName(folder))
             {
-                string id = GameChannel.IdentifyLauncher(Path.Combine(folder, "Launcher.exe"));
+                string id = IdentifyArkLauncher(Path.Combine(folder, "Launcher.exe"));
                 if (id != null) return id == channel.Id;
             }
             return true;

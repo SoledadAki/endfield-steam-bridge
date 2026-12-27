@@ -412,6 +412,12 @@ namespace EndfieldSteamBridge
             Check(Detection.ArknightsReady(launchers["official"], arkGame), "Arknights uses official launcher");
             Check(!Detection.ArknightsReady(launchers["bilibili"], arkGame), "reject Bilibili launcher for official Arknights");
             Check(Detection.ArknightsReady(launchers["bilibili"], arkGame, "bilibili"), "Bilibili Arknights launcher");
+            string arkOnly = Path.Combine(arkRoot, "bin", "Launcher.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(arkOnly));
+            File.WriteAllText(arkOnly, "Ae1Pa3Oi2PRHpLAP");
+            Check(Detection.ArknightsReady(arkOnly, arkGame, "bilibili"), "Arknights Bilibili dedicated launcher");
+            Check(!Detection.ArknightsReady(arkOnly, arkGame, "official"), "reject dedicated Bilibili launcher for official");
+            Check(GameChannel.IdentifyLauncher(arkOnly) == null, "dedicated launcher is not Endfield");
             File.WriteAllText(Path.Combine(arkRoot, "u8_channel.dll"), GameChannel.Official.SdkMarker);
             Check(!Detection.ArknightsReady(launchers["bilibili"], arkGame, "bilibili"), "reject mismatched Arknights SDK");
             foreach (var end in GameChannel.All) foreach (var ark in GameChannel.All)
