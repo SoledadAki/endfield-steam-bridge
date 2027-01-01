@@ -91,17 +91,28 @@ namespace EndfieldSteamBridge
                 "；注册表：" + (registered.Count == 0 ? "无" : String.Join("，", registered.Distinct()));
         }
         public static bool Same(string a, string b) { return a != null && b != null && String.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
+        internal static string LauncherCommandPath(string command)
+        {
+            // Parse only the executable. Never forward registration arguments to the launcher.
+            string value = (command ?? "").Trim();
+            if (value.StartsWith("\""))
+            {
+                int end = value.IndexOf('"', 1);
+                return end > 1 ? value.Substring(1, end - 1) : null;
+            }
+            const string suffix = @"\Launcher.exe";
+            int index = value.IndexOf(suffix, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) return null;
+            int length = index + suffix.Length;
+            return length == value.Length || Char.IsWhiteSpace(value[length]) ? value.Substring(0, length) : null;
+        }
         public static string FindLauncher(string channelId)
         {
             var channel = GameChannel.Get(channelId);
             using (var key = Registry.ClassesRoot.OpenSubKey(@"hypergryphlauncher-" + channel.LauncherCode + @"\shell\open\command"))
             {
-                string value = key == null ? "" : Convert.ToString(key.GetValue(""));
-                if (value.StartsWith("\""))
-                {
-                    int end = value.IndexOf('"', 1);
-                    if (end > 1 && GameChannel.IdentifyLauncher(value.Substring(1, end - 1)) == channel.Id) return value.Substring(1, end - 1);
-                }
+                string path = LauncherCommandPath(key == null ? null : Convert.ToString(key.GetValue("")));
+                if (GameChannel.IdentifyLauncher(path) == channel.Id) return path;
             }
             foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
                 foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
@@ -112,7 +123,7 @@ namespace EndfieldSteamBridge
                         foreach (string name in key.GetSubKeyNames()) using (var item = key.OpenSubKey(name))
                         {
                             if (item == null || Convert.ToString(item.GetValue("DisplayName")) != "鹰角启动器") continue;
-                            string location = Convert.ToString(item.GetValue("InstallLocation"));
+                            string location = Convert.ToString(item.GetValue("InstallLocation")).Trim().Trim('"');
                             if (!String.IsNullOrEmpty(location))
                             {
                                 string candidate = Path.Combine(location, "Launcher.exe");
@@ -137,25 +148,44 @@ namespace EndfieldSteamBridge
             if (!File.Exists(Path.Combine(root, "UnityPlayer.dll")) || !File.Exists(Path.Combine(root, "Endfield_Data", "app.info")) ||
                 !File.Exists(Path.Combine(root, "U8Data", "config", "config.gryph")) || !File.Exists(Path.Combine(root, "u8_channel.dll"))) return false;
             string info = File.ReadAllText(Path.Combine(root, "Endfield_Data", "app.info"));
-            if (!info.Contains("Hypergryph") || !info.Contains("Endfield")) return false;
+            if (info.IndexOf("Hypergryph", StringComparison.OrdinalIgnoreCase) < 0 ||
+                info.IndexOf("Endfield", StringComparison.OrdinalIgnoreCase) < 0) return false;
             using (var r = new BinaryReader(File.OpenRead(path)))
             {
                 if (r.BaseStream.Length < 64 || r.ReadUInt16() != 0x5a4d) return false;
                 r.BaseStream.Position = 0x3c; int offset = r.ReadInt32();
-                if (offset < 64 || offset + 6 > r.BaseStream.Length) return false;
+                if (offset < 64 || offset > r.BaseStream.Length - 6) return false;
                 r.BaseStream.Position = offset; return r.ReadUInt32() == 0x4550 && r.ReadUInt16() == 0x8664;
             }
         }
         public static string ClientStatus(string launcher, string game, string channelId, out bool ready)
         {
             var channel = GameChannel.Get(channelId); ready = false;
-            if (!ValidLauncher(launcher)) return "未找到" + channel.Name + "启动器，请手动选择 Launcher.exe";
+            if (!ValidLauncher(launcher)) return "请选择终末地启动器 Launcher.exe。";
             string launcherChannel = GameChannel.IdentifyLauncher(launcher);
-            if (launcherChannel != channel.Id) return launcherChannel == null ? "请选择" + channel.Name + "启动器" : "区服不符，请选择" + channel.Name + "启动器";
-            if (!ValidGame(game)) return "请安装" + channel.Name + "游戏或选择安装位置";
+            if (launcherChannel == null) return "无法识别区服，请选择终末地的 Launcher.exe。";
+            if (launcherChannel != channel.Id) return "启动器是" + GameChannel.Get(launcherChannel).Name + "，请核对区服。";
+            if (!File.Exists(game)) return "请选择终末地客户端 Endfield.exe。";
+            if (!ValidGame(game)) return "未识别到完整的终末地客户端，请核对路径或修复游戏。";
             string gameChannel = GameChannel.IdentifyGame(game);
-            if (gameChannel != channel.Id) return gameChannel == null ? "请在启动器中检查游戏文件" : "区服不符，请选择" + channel.Name + "客户端";
-            ready = true; return channel.Name + "启动器与客户端匹配 · 文件结构可用";
+            if (gameChannel == null) return "无法识别客户端区服，请在启动器中检查游戏文件。";
+            if (gameChannel != channel.Id) return "客户端是" + GameChannel.Get(gameChannel).Name + "，请核对区服。";
+            ready = true; return channel.Name + "启动器与客户端匹配";
+        }
+        internal static string ResolveLauncher(string selected, string saved, string game, string channelId)
+        {
+            if (!String.IsNullOrWhiteSpace(selected)) return selected;
+            // Check only the game folder and its immediate installation parents, never scan drives.
+            if (File.Exists(game))
+            {
+                string folder = Path.GetDirectoryName(game);
+                for (int i = 0; i < 3 && !String.IsNullOrEmpty(folder); i++, folder = Path.GetDirectoryName(folder))
+                {
+                    string candidate = Path.Combine(folder, "Launcher.exe");
+                    if (GameChannel.IdentifyLauncher(candidate) == channelId) return candidate;
+                }
+            }
+            return GameChannel.IdentifyLauncher(saved) == channelId ? saved : FindLauncher(channelId);
         }
         // Adapted from aflyhorse's PR #3:
         // https://github.com/SoledadAki/endfield-steam-bridge/pull/3
@@ -170,7 +200,7 @@ namespace EndfieldSteamBridge
                 foreach (string folder in new[] { "Arknights Endfield", "Endfield Game" })
                 {
                     string candidate = Path.Combine(root, "games", folder, "Endfield.exe");
-                    if (ValidGame(candidate) && GameChannel.IdentifyGame(candidate) == channel) return candidate;
+                    if (GameChannel.IdentifyGame(candidate) == channel) return candidate;
                 }
             }
             catch (IOException) { }
@@ -185,7 +215,12 @@ namespace EndfieldSteamBridge
             // An explicit selection wins, so the UI can explain invalid files
             // instead of silently replacing the user's chosen path.
             if (!String.IsNullOrWhiteSpace(providedGame)) return providedGame;
-            if (sameChannel && ValidGame(configGame)) return configGame;
+            if (sameChannel && !String.IsNullOrEmpty(configGame))
+            {
+                string savedChannel = GameChannel.IdentifyGame(configGame);
+                if (savedChannel != null && (String.IsNullOrEmpty(launcher) || GameChannel.IdentifyLauncher(launcher) == savedChannel))
+                    return configGame;
+            }
             return DetectGameFromLauncher(launcher);
         }
         private static bool UpdatePending(Installation state, string steam)
@@ -227,8 +262,14 @@ namespace EndfieldSteamBridge
                 RuntimeConfig config = SavedPaths(App.ConfigPath);
                 var channel = GameChannel.Get(channelId ?? (config == null ? null : config.ChannelId)); result.ChannelId = channel.Id;
                 bool sameChannel = config != null && GameChannel.Get(config.ChannelId).Id == channel.Id;
-                result.Launcher = launcher ?? (sameChannel && ValidLauncher(config.Launcher) ? config.Launcher : FindLauncher(channel.Id));
-                result.Game = ResolveGame(game, config == null ? null : config.Game, sameChannel, result.Launcher);
+                string savedLauncher = sameChannel ? config.Launcher : null;
+                string savedGame = sameChannel ? config.Game : null;
+                result.Launcher = ResolveLauncher(launcher, savedLauncher, game ?? savedGame, channel.Id);
+                // A new manual launcher takes precedence over the last installation's automatic client.
+                bool changedLauncher = !String.IsNullOrWhiteSpace(launcher) && !Same(launcher, savedLauncher);
+                result.Game = ResolveGame(game, savedGame, sameChannel && !changedLauncher, result.Launcher);
+                if (result.Game == null && changedLauncher && GameChannel.IdentifyGame(savedGame) == channel.Id)
+                    result.Game = savedGame; // Separate-drive installation with no adjacent client.
                 result.GameStatus = ClientStatus(result.Launcher, result.Game, channel.Id, out result.ClientReady);
                 result.UpdatePending = UpdatePending(result.Installation, result.SteamRoot);
             }

@@ -420,6 +420,32 @@ namespace EndfieldSteamBridge
                 Check(Detection.ResolveGame(" ", null, true, launcher) == newer, "blank input allows automatic detection " + channel.Id);
                 Check(Detection.ResolveGame(null, "missing.exe", true, launcher) == newer, "stale saved file falls back to detection " + channel.Id);
                 Check(Detection.ResolveGame("selected-but-invalid.exe", null, true, launcher) == "selected-but-invalid.exe", "retain explicit invalid selection for UI validation " + channel.Id);
+                Check(Detection.LauncherCommandPath("  \"" + launcher + "\" %1") == launcher, "quoted registration " + channel.Id);
+                Check(Detection.LauncherCommandPath(launcher + " --url %1") == launcher, "registration with spaces " + channel.Id);
+                Check(Detection.LauncherCommandPath(launcher + ".bak") == null, "reject launcher suffix " + channel.Id);
+                Check(Detection.ResolveGame(null, legacy, true, launcher) == newer, "ignore saved client from other channel " + channel.Id);
+                Check(Detection.ResolveLauncher(null, null, newer, channel.Id) == launcher, "find launcher from selected game " + channel.Id);
+                Check(Detection.ResolveLauncher("chosen.exe", launcher, newer, channel.Id) == "chosen.exe", "manual launcher takes priority " + channel.Id);
+                string sdk = Path.Combine(Path.GetDirectoryName(newer), "u8_channel.dll");
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(newer), "Endfield_Data", "app.info"), "HYPERGRYPH\nendfield");
+                File.WriteAllText(sdk, channel.SdkMarker, Encoding.Unicode);
+                using (var stream = File.Create(launcher))
+                {
+                    stream.Position = 32765;
+                    byte[] data = Encoding.Unicode.GetBytes(channel.LauncherCode);
+                    stream.Write(data, 0, data.Length);
+                    stream.SetLength(32 * 1024 * 1024 + 1);
+                }
+                bool ready;
+                Detection.ClientStatus(launcher, newer, channel.Id, out ready);
+                Check(ready, "large launcher, split UTF16 ID and mixed-case metadata " + channel.Id);
+                File.WriteAllText(launcher, channel.LauncherCode);
+                File.WriteAllText(sdk, channel.SdkMarker + "/" + other.SdkMarker);
+                Check(GameChannel.IdentifyGame(newer) == null, "ambiguous SDK is not auto-selected " + channel.Id);
+                File.WriteAllText(launcher, "Ae1Pa3Oi2PRHpLAP");
+                Check(GameChannel.IdentifyLauncher(launcher) == null, "do not accept Arknights-only launcher " + channel.Id);
+                File.WriteAllText(launcher, channel.LauncherCode + other.LauncherCode);
+                Check(GameChannel.IdentifyLauncher(launcher) == null, "ambiguous launcher is not auto-selected " + channel.Id);
             }
             Check(Detection.DetectGameFromLauncher(null) == null, "missing launcher remains a manual selection");
         }

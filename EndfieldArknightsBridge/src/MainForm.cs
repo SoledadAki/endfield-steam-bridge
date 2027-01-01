@@ -35,38 +35,57 @@ namespace EndfieldSteamBridge
         private Button enable, restore, sync, refresh, chooseLauncher, chooseGame;
         private DetectionResult current;
         private bool busy, previewRendering;
+#if ARKNIGHTS_ONLY
+        private const string Edition = "明日方舟单独版", Heading = "明日方舟接入 Steam", EnableText = "载入明日方舟";
+        private const int FormHeight = 655;
+#else
+        private const string Edition = "双游戏版", Heading = "终末地 + 明日方舟接入 Steam", EnableText = "一键载入双游戏";
+        private const int FormHeight = 766;
+#endif
         public MainForm()
         {
             using (var stream = typeof(MainForm).Assembly.GetManifestResourceStream("EndfieldSteamBridge.Background"))
             using (var image = Image.FromStream(stream)) backgroundArt = new Bitmap(image);
             DoubleBuffered = true;
             ResizeRedraw = true;
-            Text = "Endfield + Arknights Steam Bridge · 双游戏版";
+#if ARKNIGHTS_ONLY
+            Text = "Arknights Steam Bridge · " + Edition;
+#else
+            Text = "Endfield + Arknights Steam Bridge · " + Edition;
+#endif
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Microsoft YaHei UI", 9.5f);
             ForeColor = ink; BackColor = Color.FromArgb(240, 243, 245);
-            StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(820, 835);
-            AutoScroll = true; AutoScrollMinSize = new Size(800, 825);
+            StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(820, FormHeight);
+            AutoScroll = true; AutoScrollMinSize = new Size(800, FormHeight - 10);
             MaximumSize = Screen.FromPoint(Cursor.Position).WorkingArea.Size; AutoScaleMode = AutoScaleMode.Dpi;
             var layout = new BufferedLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Padding = new Padding(32, 24, 32, 20), ColumnCount = 1, RowCount = 7 };
             foreach (int height in new[] { 32, 64, 8 }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             foreach (int height in new[] { 64, 40, 28 }) layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             Controls.Add(layout);
-            layout.Controls.Add(MakeLabel("双游戏版  /  STEAM BRIDGE                                  v" + App.Version, 10, muted), 0, 0);
-            headline = MakeLabel("终末地 + 明日方舟接入 Steam", 26, ink); layout.Controls.Add(headline, 0, 1);
+            layout.Controls.Add(MakeLabel(Edition + "  /  STEAM BRIDGE                                  v" + App.Version, 10, muted), 0, 0);
+            headline = MakeLabel(Heading, 26, ink); layout.Controls.Add(headline, 0, 1);
 
             var card = new BufferedLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(184, Color.White), Padding = new Padding(20, 14, 20, 10), ColumnCount = 1, RowCount = 13, Margin = new Padding(0) };
-            foreach (int h in new[] { 25, 40, 25, 40, 33, 42, 42, 38, 42, 42, 25, 36 }) card.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+            int[] heights = { 25, 40, 25, 40, 33, 42, 42, 38, 42, 42, 25, 36 };
+#if ARKNIGHTS_ONLY
+            heights[3] = heights[5] = heights[6] = 0;
+#endif
+            foreach (int h in heights) card.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.Controls.Add(card, 0, 3);
             card.Controls.Add(MakeLabel("01   STEAM 账号与游戏库", 10, muted), 0, 0);
             account = MakeLabel("正在检测…", 11, ink); card.Controls.Add(account, 0, 1);
             card.Controls.Add(MakeLabel("02   国服客户端", 10, muted), 0, 2);
-            card.Controls.Add(ServerRow("终末地", endServer), 0, 3);
+            var endRow = ServerRow("终末地", endServer);
+            card.Controls.Add(endRow, 0, 3);
             client = MakeLabel("正在查找鹰角启动器与国服…", 10, ink); card.Controls.Add(client, 0, 4);
             card.Controls.Add(PathRow("启动器", out launcher, out chooseLauncher), 0, 5);
             card.Controls.Add(PathRow("客户端", out game, out chooseGame), 0, 6);
+#if ARKNIGHTS_ONLY
+            endRow.Visible = launcher.Parent.Visible = game.Parent.Visible = false;
+#endif
             card.Controls.Add(ServerRow("明日方舟", arkServer), 0, 7);
             card.Controls.Add(PathRow("启动器", out arkLauncher, out chooseArkLauncher), 0, 8);
             card.Controls.Add(PathRow("客户端", out arknightsGame, out chooseArknights), 0, 9);
@@ -82,7 +101,7 @@ namespace EndfieldSteamBridge
             arkServer.SelectionChangeCommitted += async delegate { customArknights = customArkLauncher = null; await RefreshDetection(); };
             chooseArkLauncher.Click += async delegate {
                 using (var dialog = new OpenFileDialog { Filter = "明日方舟启动器 (Launcher.exe)|Launcher.exe", CheckFileExists = true })
-                    if (dialog.ShowDialog(this) == DialogResult.OK) { customArkLauncher = dialog.FileName; customArknights = null; await RefreshDetection(); }
+                    if (dialog.ShowDialog(this) == DialogResult.OK) { customArkLauncher = dialog.FileName; await RefreshDetection(); }
             };
             chooseArknights.Click += async delegate {
                 using (var dialog = new OpenFileDialog { Filter = "明日方舟 (Arknights.exe)|Arknights.exe", CheckFileExists = true })
@@ -92,7 +111,7 @@ namespace EndfieldSteamBridge
             installed = MakeLabel("尚未载入", 10, ink); card.Controls.Add(installed, 0, 11);
             chooseLauncher.Click += delegate { Choose(true); }; chooseGame.Click += delegate { Choose(false); };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 12, 0, 0), Margin = new Padding(0) };
-            enable = MakeButton("一键载入双游戏", 190, true); restore = MakeButton("撤回载入国服", 190, false); sync = MakeButton("同步游戏更新", 150, false); refresh = MakeButton("重新检测", 126, false);
+            enable = MakeButton(EnableText, 190, true); restore = MakeButton("撤回载入国服", 190, false); sync = MakeButton("同步游戏更新", 150, false); refresh = MakeButton("重新检测", 126, false);
             actions.Controls.AddRange(new Control[] { enable, restore, sync, refresh }); layout.Controls.Add(actions, 0, 4);
             enable.Click += async delegate { await Mutate(report => InstallService.Enable(current, report, ShowConflict), "载入完成。等待 Steam 启动完成后，点击终末地的“开始游戏”。"); };
             restore.Click += async delegate { await Mutate(InstallService.Restore, "已撤回国服载入并恢复 Steam。等待客户端启动后，可检查游戏库按钮。"); };
@@ -186,14 +205,18 @@ namespace EndfieldSteamBridge
         private void Populate()
         {
             var a = current.Account;
-            headline.Text = "终末地 + 明日方舟接入 Steam";
             account.Text = a == null || !a.Known ? (a == null ? "Steam 未就绪" : a.Error) : (a.Owned ? "已拥有终末地  ·  " : "尚未拥有终末地  ·  ") + (a.Name ?? a.SteamId.ToString());
             account.ForeColor = a != null && a.Known && a.Owned ? blue : Color.FromArgb(162, 85, 30);
             launcher.Text = current.Launcher ?? launcher.Text; game.Text = current.Game ?? game.Text;
             arkLauncher.Text = current.ArknightsLauncher ?? "请选择 Launcher.exe";
             arknightsGame.Text = current.ArknightsGame ?? "请选择 Arknights.exe";
             client.Text = current.GameStatus ?? "等待 Steam 检测完成";
-            if (current.ClientReady && !current.ArknightsReady) client.Text = "请检查明日方舟启动器、客户端路径和服务器是否匹配。";
+            if (current.ClientReady && (current.ArknightsStatus != null || current.GameStatus == null))
+            {
+                client.Text = current.ArknightsStatus ?? (current.ArknightsReady ? "已识别明日方舟 · " + GameChannel.Get(current.ArknightsChannelId).Name : "等待检测完成");
+                client.ForeColor = current.ArknightsReady ? blue : Color.FromArgb(162, 85, 30);
+            }
+            else client.ForeColor = ink;
             var state = current.Installation;
             installed.Text = state == null ? (File.Exists(App.StatePath) ? "无法读取载入记录，请保留备份。" : "尚未载入。原来的 Steam 游戏文件会保留。") : state.Phase != "enabled" ? "上次操作尚未完成，请点击“撤回载入国服”还原。"
                 : current.UpdatePending ? "已载入  ·  Steam 提示有更新，请勿在 Steam 中下载" : "已载入  ·  更换服务器请先撤回载入";

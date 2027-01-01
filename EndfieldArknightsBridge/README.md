@@ -1,8 +1,16 @@
-# EndfieldArknightsBridge · 双游戏版
+# Steam Bridge · 双游戏版与明日方舟单独版
+
+## 明日方舟单独版
+
+单独版仅需安装明日方舟 PC 客户端和相应启动器（官服 / B 服）。仍需将《终末地》添加到 Steam 库，但无需安装国服终末地。使用 `ArknightsSteamBridge.exe` 选择区服、启动器及客户端，点击“载入明日方舟”。之后从 Steam 的《终末地》入口直接启动明日方舟，不显示游戏选择窗口。时长和截图归入《终末地》。各版本共用一个 Steam 入口，切换前请先撤回旧版载入。
+
+使用 PowerShell 执行 `./package.ps1 -ArknightsOnly` 构建并测试单独版；不加参数则构建双游戏版。
+
+## 双游戏版
 
 通过 Steam《终末地》入口选择启动终末地或明日方舟，两款游戏可分别指定官服或 B 服。两款游戏的时长与截图统一归入 Steam《终末地》。
 
-在 Releases 下载 `EndfieldSteamBridge_v0.3.4_dual.zip`（双游戏版），解压后以管理员身份运行 `EndfieldArknightsBridge.exe`。
+下载双游戏版压缩包，解压后以管理员身份运行 `EndfieldArknightsBridge.exe`。
 
 先将终末地加入 Steam 库，安装并登录对应国服客户端。退出游戏和鹰角启动器后，分别选择两款游戏的服务器并确认各自的启动器与客户端路径，点击“一键载入双游戏”。之后从 Steam 开始游戏。检测到启动器后会尝试补全客户端路径，未识别到时可手动选择。
 

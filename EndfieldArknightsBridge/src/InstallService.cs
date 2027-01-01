@@ -329,11 +329,13 @@ namespace EndfieldSteamBridge
             // Recheck ownership immediately before changing Steam, including account switches.
             var account = SteamAccount.ProbeIsolated(scan.SteamRoot);
             if (!account.Known || !account.Owned) throw App.WithHint(new InvalidOperationException(account.Error ?? "请先在 Steam 商店将《终末地》免费添加入库。"));
+#if !ARKNIGHTS_ONLY
             bool ready;
             string clientStatus = Detection.ClientStatus(scan.Launcher, scan.Game, scan.ChannelId, out ready);
             if (!ready) throw App.WithHint(new InvalidOperationException(clientStatus));
-            if (!Detection.ArknightsReady(scan.ArknightsLauncher, scan.ArknightsGame, scan.ArknightsChannelId))
-                throw App.WithHint(new InvalidOperationException("请检查明日方舟的游戏和启动器是否与区服匹配。"));
+#endif
+            string arkError = Detection.ArknightsError(scan.ArknightsLauncher, scan.ArknightsGame, scan.ArknightsChannelId);
+            if (arkError != null) throw App.WithHint(new InvalidOperationException(arkError));
             string manifest = FindManifest(scan.SteamRoot);
             string directory = InstallFiles.BridgePath(manifest);
             var files = new InstallFiles(App.Home);
@@ -368,7 +370,10 @@ namespace EndfieldSteamBridge
                 if (!Detection.Same(System.Reflection.Assembly.GetExecutingAssembly().Location, App.RuntimeExe)) File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, App.RuntimeExe, true);
                 App.ExtractFrontend();
                 state = files.Prepare(scan.SteamRoot, manifest, App.FrontendExe, metadata, account.SteamId, legacy, scan.ChannelId, repair);
-                App.Save(App.ConfigPath, new RuntimeConfig { ChannelId = state.ChannelId, Launcher = Path.GetFullPath(scan.Launcher), Game = Path.GetFullPath(scan.Game), SteamRoot = scan.SteamRoot, TaskName = state.TaskName,
+                App.Save(App.ConfigPath, new RuntimeConfig { ChannelId = state.ChannelId, SteamRoot = scan.SteamRoot, TaskName = state.TaskName,
+#if !ARKNIGHTS_ONLY
+                    Launcher = Path.GetFullPath(scan.Launcher), Game = Path.GetFullPath(scan.Game),
+#endif
                     ArknightsChannelId = GameChannel.Get(scan.ArknightsChannelId).Id,
                     ArknightsLauncher = Path.GetFullPath(scan.ArknightsLauncher), ArknightsGame = Path.GetFullPath(scan.ArknightsGame) });
                 RegisterTask(state.TaskName); taskCreated = true;

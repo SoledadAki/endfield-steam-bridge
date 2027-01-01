@@ -420,12 +420,41 @@ namespace EndfieldSteamBridge
             Check(GameChannel.IdentifyLauncher(arkOnly) == null, "dedicated launcher is not Endfield");
             File.WriteAllText(Path.Combine(arkRoot, "u8_channel.dll"), GameChannel.Official.SdkMarker);
             Check(!Detection.ArknightsReady(launchers["bilibili"], arkGame, "bilibili"), "reject mismatched Arknights SDK");
+            Check(Detection.LauncherCommandPath("  \"" + arkOnly + "\" --url %1") == arkOnly, "quoted launcher protocol");
+            Check(Detection.LauncherCommandPath(arkOnly + " %1") == arkOnly, "unquoted launcher protocol with spaces");
+            Check(Detection.LauncherCommandPath(arkOnly + ".tmp") == null, "reject extra launcher extension");
+            string sdkPath = Path.Combine(arkRoot, "u8_channel.dll");
+            File.WriteAllText(arkOnly, "Ae1Pa3Oi2PRHpLAP", System.Text.Encoding.Unicode);
+            File.WriteAllText(sdkPath, GameChannel.Bilibili.SdkMarker);
+            File.WriteAllText(arkInfo, "HYPERGRYPH\narknights");
+            Check(Detection.ArknightsReady(arkOnly, arkGame, "bilibili"), "wide dedicated code and mixed case metadata");
+            string localArk = Path.Combine(arkRoot, "Launcher.exe");
+            File.Copy(arkOnly, localArk);
+            var found = new DetectionResult { ChannelId = "bilibili", Launcher = launchers["bilibili"] };
+            Detection.ResolveArknights(found, GameChannel.Bilibili, null, null, arkGame);
+            Check(found.ArknightsReady && found.ArknightsLauncher == localArk, "two B servers prefer game-local launcher");
+            Detection.ResolveArknights(found, GameChannel.Bilibili, null, arkOnly, arkGame);
+            Check(found.ArknightsReady && found.ArknightsLauncher == arkOnly && found.ArknightsGame == arkGame, "explicit launcher and client override automatic choices");
+            File.WriteAllText(localArk, GameChannel.Official.LauncherCode);
+            Check(Detection.ArknightsReady(arkOnly, arkGame, "bilibili"), "confirmed SDK wins over unrelated parent launcher");
+            File.WriteAllText(sdkPath, GameChannel.Official.SdkMarker, System.Text.Encoding.Unicode);
+            Check(!Detection.ArknightsReady(arkOnly, arkGame, "bilibili"), "reject wrong wide SDK");
+            File.Delete(sdkPath);
+            Check(!Detection.ArknightsReady(arkOnly, arkGame, "bilibili"), "ambiguous client retains parent check");
+            File.Delete(localArk);
+            File.WriteAllText(arkOnly, "unknown");
+            Check(!Detection.ArknightsReady(arkOnly, arkGame, "bilibili"), "unknown launcher is not trusted by filename");
             foreach (var end in GameChannel.All) foreach (var ark in GameChannel.All)
             {
                 var config = new RuntimeConfig { Launcher = launchers[end.Id], ChannelId = end.Id, Game = games[end.Id],
                     ArknightsLauncher = launchers[ark.Id], ArknightsChannelId = ark.Id, ArknightsGame = arkGame };
                 var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+#if ARKNIGHTS_ONLY
+                config.Game = config.Launcher = null;
+                foreach (var id in new[] { "arknights" })
+#else
                 foreach (var id in new[] { "endfield", "arknights" })
+#endif
                 {
                     var copy = App.Json.Deserialize<RuntimeConfig>(App.Json.Serialize(config));
                     typeof(BridgeRuntime).GetField("Config", flags).SetValue(null, copy);

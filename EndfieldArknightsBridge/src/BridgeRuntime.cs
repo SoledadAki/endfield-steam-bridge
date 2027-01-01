@@ -66,7 +66,9 @@ internal static partial class BridgeRuntime
         using (var mutex = new Mutex(true, SessionMutex, out created))
         {
             if (!created) return 0;
-#if DUAL_GAME
+#if ARKNIGHTS_ONLY
+            SelectTarget("arknights");
+#elif DUAL_GAME
             if (!String.IsNullOrEmpty(Config.ArknightsGame))
             {
                 using (var picker = new GameSelectionForm(Config))
@@ -199,6 +201,9 @@ internal static partial class BridgeRuntime
 #if DUAL_GAME
         GameChannel.RequireSupported(Config.ChannelId);
 #endif
+#if ARKNIGHTS_ONLY
+        if (gameId != "arknights") throw App.WithHint(new InvalidDataException("此版本只支持明日方舟。"));
+#endif
         GameId = gameId;
 #if DUAL_GAME
         if (gameId == "arknights")
@@ -255,7 +260,7 @@ internal static partial class BridgeRuntime
             bool ready;
             string clientStatus;
 #if DUAL_GAME
-            if (GameId == "arknights") { ready = Detection.ArknightsReady(Launcher, Game, Channel.Id); clientStatus = "请检查明日方舟的区服和安装位置，再重新载入。"; }
+            if (GameId == "arknights") { clientStatus = Detection.ArknightsError(Launcher, Game, Channel.Id); ready = clientStatus == null; }
             else
 #endif
             clientStatus = Detection.ClientStatus(Launcher, Game, Channel.Id, out ready);

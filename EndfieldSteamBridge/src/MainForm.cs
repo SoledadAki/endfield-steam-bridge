@@ -15,6 +15,7 @@ namespace EndfieldSteamBridge
         private Label account, client, installed, status, headline;
         private ComboBox server;
         private TextBox launcher, game;
+        private string selectedLauncher, selectedGame;
         private Button enable, restore, sync, refresh, chooseLauncher, chooseGame;
         private DetectionResult current;
         private bool busy, previewRendering;
@@ -65,6 +66,7 @@ namespace EndfieldSteamBridge
             server.SelectedIndexChanged += async delegate
             {
                 if (busy) return;
+                selectedLauncher = selectedGame = null;
                 launcher.Clear(); game.Clear(); await RefreshDetection();
             };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.Transparent, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 12, 0, 0), Margin = new Padding(0) };
@@ -135,21 +137,21 @@ namespace EndfieldSteamBridge
         private async void Choose(bool isLauncher)
         {
             using (var dialog = new OpenFileDialog { Filter = isLauncher ? "鹰角启动器 (Launcher.exe)|Launcher.exe" : "国服终末地 (Endfield.exe)|Endfield.exe", Title = isLauncher ? "选择国服鹰角启动器根目录中的 Launcher.exe" : "选择国服游戏目录中的 Endfield.exe", CheckFileExists = true })
-                if (dialog.ShowDialog(this) == DialogResult.OK) { if (isLauncher) launcher.Text = dialog.FileName; else game.Text = dialog.FileName; await RefreshDetection(); }
+                if (dialog.ShowDialog(this) == DialogResult.OK) { if (isLauncher) selectedLauncher = dialog.FileName; else selectedGame = dialog.FileName; await RefreshDetection(); }
         }
         private void SetBusy(bool value)
         {
             busy = value;
             refresh.Enabled = chooseLauncher.Enabled = chooseGame.Enabled = server.Enabled = !value;
             bool stateExists = File.Exists(App.StatePath);
-            enable.Enabled = !value && !stateExists && current != null && current.Account != null && current.Account.Known && current.Account.Owned && current.ClientReady;
+            enable.Enabled = !value && !stateExists && current != null && current.Error == null && current.Account != null && current.Account.Known && current.Account.Owned && current.ClientReady;
             restore.Enabled = !value && stateExists && current != null && current.Installation != null;
             sync.Enabled = !value && stateExists && current != null && current.Installation != null && current.Installation.Phase == "enabled";
         }
         private async Task RefreshDetection()
         {
             SetBusy(true); status.Text = "正在读取当前 Steam 账号与国服安装位置…";
-            string l = String.IsNullOrWhiteSpace(launcher.Text) ? null : launcher.Text, g = String.IsNullOrWhiteSpace(game.Text) ? null : game.Text;
+            string l = selectedLauncher, g = selectedGame;
             string channelId = ((GameChannel)server.SelectedItem).Id;
             try { current = await Task.Run(() => Detection.Scan(l, g, channelId)); Populate(); }
             finally { SetBusy(false); }
@@ -161,7 +163,7 @@ namespace EndfieldSteamBridge
             headline.Text = channel == GameChannel.Official ? "官服终末地接入Steam启动" : "B服终末地接入Steam启动";
             account.Text = a == null || !a.Known ? (a == null ? "Steam 未就绪" : a.Error) : (a.Owned ? "已拥有终末地  ·  " : "尚未拥有终末地  ·  ") + (a.Name ?? a.SteamId.ToString());
             account.ForeColor = a != null && a.Known && a.Owned ? blue : Color.FromArgb(162, 85, 30);
-            launcher.Text = current.Launcher ?? launcher.Text; game.Text = current.Game ?? game.Text;
+            launcher.Text = current.Launcher ?? selectedLauncher ?? ""; game.Text = current.Game ?? selectedGame ?? "";
             client.Text = current.GameStatus ?? "等待 Steam 检测完成";
             var state = current.Installation;
             installed.Text = state == null ? (File.Exists(App.StatePath) ? "无法读取载入记录，请保留备份。" : "尚未载入。原来的 Steam 游戏文件会保留。") : state.Phase != "enabled" ? "上次操作尚未完成，请点击“撤回载入国服”还原。"

@@ -94,25 +94,43 @@ namespace EndfieldSteamBridge
         private const string ArkBiliCode = "Ae1Pa3Oi2PRHpLAP";
         private static string IdentifyArkLauncher(string path)
         {
-            return GameChannel.IdentifyLauncher(path) ??
-                (ValidLauncher(path) && GameChannel.HasMarker(path, ArkBiliCode) ? GameChannel.Bilibili.Id : null);
+            if (!ValidLauncher(path)) return null;
+            string known = GameChannel.IdentifyLauncher(path);
+            if (known != null) return known;
+            if (GameChannel.HasMarker(path, ArkBiliCode) || HasWideMarker(path, ArkBiliCode)) return GameChannel.Bilibili.Id;
+            foreach (var channel in GameChannel.All)
+                if (HasWideMarker(path, channel.LauncherCode)) return channel.Id;
+            return null;
+        }
+        private static bool HasWideMarker(string path, string marker)
+        {
+            return GameChannel.HasBytes(path, System.Text.Encoding.Unicode.GetBytes(marker));
         }
         private static string RegisteredLauncher(GameChannel channel, string code)
         {
             using (var key = Registry.ClassesRoot.OpenSubKey(@"hypergryphlauncher-" + code + @"\shell\open\command"))
             {
-                string value = key == null ? "" : Convert.ToString(key.GetValue(""));
-                if (value.StartsWith("\""))
-                {
-                    int end = value.IndexOf('"', 1);
-                    if (end > 1) {
-                        string path = value.Substring(1, end - 1);
-                        string id = code == ArkBiliCode ? IdentifyArkLauncher(path) : GameChannel.IdentifyLauncher(path);
-                        if (id == channel.Id) return path;
-                    }
-                }
+                string command = key == null ? "" : Convert.ToString(key.GetValue(""));
+                string path = LauncherCommandPath(command);
+                string id = code == ArkBiliCode ? IdentifyArkLauncher(path) : GameChannel.IdentifyLauncher(path);
+                if (id == channel.Id) return path;
             }
             return null;
+        }
+        internal static string LauncherCommandPath(string command)
+        {
+            // Parse only the executable. Never forward registration arguments to the launcher.
+            string value = (command ?? "").Trim();
+            if (value.StartsWith("\""))
+            {
+                int end = value.IndexOf('"', 1);
+                return end > 1 ? value.Substring(1, end - 1) : null;
+            }
+            const string suffix = @"\Launcher.exe";
+            int index = value.IndexOf(suffix, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) return null;
+            int length = index + suffix.Length;
+            return length == value.Length || Char.IsWhiteSpace(value[length]) ? value.Substring(0, length) : null;
         }
         public static string FindLauncher(string channelId)
         {
@@ -242,28 +260,62 @@ namespace EndfieldSteamBridge
                 if (File.Exists(App.StatePath)) result.Installation = App.Load<Installation>(App.StatePath);
                 result.SteamRoot = FindSteam(); result.Account = SteamAccount.ProbeIsolated(result.SteamRoot);
                 RuntimeConfig config = SavedPaths(App.ConfigPath);
+#if ARKNIGHTS_ONLY
+                arkId = arkId ?? channelId;
+                result.ChannelId = GameChannel.Get(arkId).Id;
+                result.ClientReady = true; // No Endfield installation is required.
+#else
                 var channel = GameChannel.Get(channelId); result.ChannelId = channel.Id;
                 bool sameChannel = config != null && (String.IsNullOrEmpty(config.ChannelId) || config.ChannelId == channel.Id);
                 result.Launcher = launcher ?? (sameChannel && ValidLauncher(config.Launcher) ? config.Launcher : FindLauncher(channel.Id));
                 result.Game = ResolveGame(game, config == null ? null : config.Game, sameChannel, result.Launcher);
                 result.GameStatus = ClientStatus(result.Launcher, result.Game, channel.Id, out result.ClientReady);
+#endif
                 result.UpdatePending = UpdatePending(result.Installation, result.SteamRoot);
-                var ark = GameChannel.Get(arkId);
-                result.ArknightsChannelId = ark.Id;
-                bool reuse = config != null && GameChannel.Get(config.ArknightsChannelId) == ark;
-                result.ArknightsLauncher = arkLauncher ?? (reuse && IdentifyArkLauncher(config.ArknightsLauncher) == ark.Id
-                    ? config.ArknightsLauncher : channel == ark && ValidLauncher(result.Launcher) ? result.Launcher :
-                        (ark == GameChannel.Bilibili ? RegisteredLauncher(ark, ArkBiliCode) : null) ?? FindLauncher(ark.Id));
-                result.ArknightsGame = arkGame ?? (reuse ? config.ArknightsGame : null);
-                if (arkGame == null && !ValidArknights(result.ArknightsGame) && result.ArknightsLauncher != null)
-                {
-                    string candidate = Path.Combine(Path.GetDirectoryName(result.ArknightsLauncher), "games", "Arknights", "Arknights.exe");
-                    result.ArknightsGame = ValidArknights(candidate) ? candidate : null;
-                }
-                result.ArknightsReady = ArknightsReady(result.ArknightsLauncher, result.ArknightsGame, ark.Id);
+                ResolveArknights(result, GameChannel.Get(arkId), config, arkLauncher, arkGame);
             }
             catch (Exception e) { result.Error = App.UserMessage(e); }
             return result;
+        }
+        private static string NearbyLauncher(string game)
+        {
+            if (String.IsNullOrEmpty(game)) return null;
+            string folder = Path.GetDirectoryName(game);
+            for (int i = 0; i < 4 && folder != null; i++, folder = Path.GetDirectoryName(folder))
+            {
+                string candidate = Path.Combine(folder, "Launcher.exe");
+                if (IdentifyArkLauncher(candidate) != null) return candidate;
+            }
+            return null;
+        }
+        internal static void ResolveArknights(DetectionResult result, GameChannel ark, RuntimeConfig config,
+            string launcher, string game)
+        {
+            result.ArknightsChannelId = ark.Id;
+            bool reuse = config != null && GameChannel.Get(config.ArknightsChannelId) == ark;
+            string saved = reuse ? config.ArknightsLauncher : null;
+            if (game == null && reuse && ValidArknights(config.ArknightsGame) &&
+                (launcher == null || Same(launcher, saved))) game = config.ArknightsGame;
+            if (launcher == null)
+            {
+                string local = NearbyLauncher(game);
+                if (local != null && IdentifyArkLauncher(local) == ark.Id) launcher = local;
+                // Prefer the dedicated registration over a shared Endfield path, even on two B accounts.
+                if (launcher == null && ark == GameChannel.Bilibili) launcher = RegisteredLauncher(ark, ArkBiliCode);
+                if (launcher == null && IdentifyArkLauncher(saved) == ark.Id) launcher = saved;
+                if (launcher == null && result.ChannelId == ark.Id && IdentifyArkLauncher(result.Launcher) == ark.Id)
+                    launcher = result.Launcher;
+                if (launcher == null) launcher = FindLauncher(ark.Id);
+            }
+            if (game == null && ValidLauncher(launcher))
+            {
+                string candidate = Path.Combine(Path.GetDirectoryName(launcher), "games", "Arknights", "Arknights.exe");
+                if (ValidArknights(candidate)) game = candidate;
+            }
+            result.ArknightsLauncher = launcher;
+            result.ArknightsGame = game;
+            result.ArknightsStatus = ArknightsError(launcher, game, ark.Id);
+            result.ArknightsReady = result.ArknightsStatus == null;
         }
         internal static bool ValidArknights(string path)
         {
@@ -271,22 +323,39 @@ namespace EndfieldSteamBridge
             string root = Path.GetDirectoryName(path), info = Path.Combine(root, "Arknights_Data", "app.info");
             if (!File.Exists(info) || !File.Exists(Path.Combine(root, "UnityPlayer.dll"))) return false;
             string text = File.ReadAllText(info);
-            return text.IndexOf("Hypergryph", StringComparison.OrdinalIgnoreCase) >= 0 && text.Contains("Arknights");
+            return text.IndexOf("Hypergryph", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                text.IndexOf("Arknights", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                text.IndexOf("Endfield", StringComparison.OrdinalIgnoreCase) < 0;
         }
         internal static bool ArknightsReady(string launcher, string game, string channelId = null)
         {
+            return ArknightsError(launcher, game, channelId) == null;
+        }
+        internal static string ArknightsError(string launcher, string game, string channelId)
+        {
             var channel = GameChannel.Get(channelId);
-            if (IdentifyArkLauncher(launcher) != channel.Id || !ValidArknights(game)) return false;
-            string folder = Path.GetDirectoryName(game);
-            string sdk = Path.Combine(folder, "u8_channel.dll");
+            if (!ValidLauncher(launcher)) return "请选择明日方舟启动器 Launcher.exe。";
+            string id = IdentifyArkLauncher(launcher);
+            if (id == null) return "无法识别明日方舟启动器，请选择安装目录里的 Launcher.exe。";
+            if (id != channel.Id) return "明日方舟启动器是" + GameChannel.Get(id).Name + "，请核对区服。";
+            if (!File.Exists(game)) return "请选择明日方舟客户端 Arknights.exe。";
+            if (!ValidArknights(game)) return "未识别到完整的明日方舟客户端，请核对路径或修复游戏。";
+            string sdk = Path.Combine(Path.GetDirectoryName(game), "u8_channel.dll");
+            bool matching = GameChannel.HasMarker(sdk, channel.SdkMarker) || HasWideMarker(sdk, channel.SdkMarker);
             foreach (var other in GameChannel.All)
-                if (other != channel && GameChannel.HasMarker(sdk, other.SdkMarker)) return false;
-            for (int i = 0; i < 4 && folder != null; i++, folder = Path.GetDirectoryName(folder))
+                if (other != channel && (GameChannel.HasMarker(sdk, other.SdkMarker) || HasWideMarker(sdk, other.SdkMarker)))
+                    return "明日方舟客户端与所选区服不符，请核对客户端。";
+            // A client SDK is stronger evidence than an unrelated launcher in an ancestor folder.
+            if (!matching)
             {
-                string id = IdentifyArkLauncher(Path.Combine(folder, "Launcher.exe"));
-                if (id != null) return id == channel.Id;
+                string nearby = NearbyLauncher(game);
+                if (nearby != null && !Same(nearby, launcher))
+                {
+                    string nearbyId = IdentifyArkLauncher(nearby);
+                    if (nearbyId != null && nearbyId != channel.Id) return "明日方舟安装目录中的启动器与所选区服不符。";
+                }
             }
-            return true;
+            return null;
         }
     }
 }

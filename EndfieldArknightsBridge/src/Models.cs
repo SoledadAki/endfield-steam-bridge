@@ -25,7 +25,7 @@ namespace EndfieldSteamBridge
             if (error is TimeoutException) return "等待超时，请重试。";
             return "请重试。若仍未成功，请反馈出错前的操作。";
         }
-        public const string Version = "0.3.4";
+        public const string Version = "0.3.5";
         public const uint AppId = 4732690;
         public static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         public static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EndfieldSteamBridge");
@@ -102,13 +102,14 @@ namespace EndfieldSteamBridge
         public string ArknightsLauncher;
         public string ArknightsGame;
         public bool ArknightsReady;
+        public string ArknightsStatus;
         public string ChannelId;
         public bool ClientReady;
         public string SteamRoot;
         public Ownership Account;
-        public string Launcher;
-        public string Game;
-        public string GameStatus;
+        public string Launcher { get; set; }
+        public string Game { get; set; }
+        public string GameStatus { get; set; }
         public Installation Installation;
         public bool UpdatePending;
         public string Error;

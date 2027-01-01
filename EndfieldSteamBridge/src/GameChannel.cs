@@ -21,47 +21,62 @@ namespace EndfieldSteamBridge
             throw App.WithHint(new InvalidDataException("不支持的服务器类型：" + id), "请重新选择区服。");
         }
         public override string ToString() { return Name; }
-        public static bool HasMarker(string path, string marker)
+        // Scan both channel IDs in ASCII and UTF-16LE in one pass. Never load the DLL.
+        private static readonly byte[][] LauncherMarkers = Markers(Official.LauncherCode, Bilibili.LauncherCode);
+        private static readonly byte[][] SdkMarkers = Markers(Official.SdkMarker, Bilibili.SdkMarker);
+        private static byte[][] Markers(string official, string bili)
         {
-            if (!File.Exists(path)) return false;
-            // Inspect metadata strings only; never load launcher/game DLLs for detection.
+            return new[] { Encoding.ASCII.GetBytes(official), Encoding.Unicode.GetBytes(official),
+                Encoding.ASCII.GetBytes(bili), Encoding.Unicode.GetBytes(bili) };
+        }
+        private static bool Contains(byte[] data, int count, byte[] needle)
+        {
+            int last = count - needle.Length;
+            for (int i = 0; i <= last; i++)
+            {
+                i = Array.IndexOf(data, needle[0], i, last - i + 1);
+                if (i < 0) break;
+                int j = 1;
+                while (j < needle.Length && data[i + j] == needle[j]) j++;
+                if (j == needle.Length) return true;
+            }
+            return false;
+        }
+        private static string ReadChannel(string path, byte[][] markers)
+        {
+            const int block = 32768;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                if (stream.Length > 32 * 1024 * 1024) return false;
-                if (String.IsNullOrEmpty(marker)) return false;
-                // Retain the partial match across reads, without decoding the whole executable.
-                var needle = Encoding.ASCII.GetBytes(marker);
-                var buffer = new byte[32768 + needle.Length];
+                if (stream.Length > 128L * 1024 * 1024) return null;
+                int overlap = Math.Max(markers[1].Length, markers[3].Length) - 1;
+                var buffer = new byte[block + overlap];
                 int carry = 0, read;
-                while ((read = stream.Read(buffer, carry, 32768)) > 0)
+                bool official = false, bili = false;
+                while ((read = stream.Read(buffer, carry, block)) > 0)
                 {
                     int count = carry + read;
-                    for (int i = 0; i <= count - needle.Length; i++)
-                    {
-                        i = Array.IndexOf(buffer, needle[0], i, count - needle.Length - i + 1);
-                        if (i < 0) break;
-                        int j = 1;
-                        while (j < needle.Length && buffer[i + j] == needle[j]) j++;
-                        if (j == needle.Length) return true;
-                    }
-                    carry = Math.Min(marker.Length - 1, count);
+                    official = official || Contains(buffer, count, markers[0]) || Contains(buffer, count, markers[1]);
+                    bili = bili || Contains(buffer, count, markers[2]) || Contains(buffer, count, markers[3]);
+                    if (official && bili) return null;
+                    carry = Math.Min(overlap, count);
                     Buffer.BlockCopy(buffer, count - carry, buffer, 0, carry);
                 }
-                return false;
+                return official ? Official.Id : bili ? Bilibili.Id : null;
             }
         }
         public static string IdentifyLauncher(string path)
         {
             if (!Detection.ValidLauncher(path)) return null;
-            foreach (var channel in All) if (HasMarker(path, channel.LauncherCode)) return channel.Id;
-            return null;
+            try { return ReadChannel(path, LauncherMarkers); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
         public static string IdentifyGame(string path)
         {
             if (!Detection.ValidGame(path)) return null;
-            string sdk = Path.Combine(Path.GetDirectoryName(path), "u8_channel.dll");
-            foreach (var channel in All) if (HasMarker(sdk, channel.SdkMarker)) return channel.Id;
-            return null;
+            try { return ReadChannel(Path.Combine(Path.GetDirectoryName(path), "u8_channel.dll"), SdkMarkers); }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
         public bool MatchesPage(string url, string launcher)
         {

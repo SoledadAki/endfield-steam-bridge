@@ -48,6 +48,7 @@ namespace EndfieldSteamBridge
                 if (args.Length == 2 && args[0] == "--metadata") { App.Save(args[1], Detection.ReadAppInfo(Detection.FindSteam())); return 0; }
                 if (args.Length == 1 && args[0] == "--assist") return BridgeRuntime.RunAssist();
                 if (args.Length == 1 && args[0] == "--watch") return InstallService.Watch();
+#if !ARKNIGHTS_ONLY
                 if (args.Length == 2 && args[0] == "--preview-select")
                 {
                     var config = App.Load<RuntimeConfig>(App.ConfigPath);
@@ -59,6 +60,7 @@ namespace EndfieldSteamBridge
                     using (var picker = new GameSelectionForm(config)) picker.SavePreview(args[1]);
                     return 0;
                 }
+#endif
                 if (Path.GetFileNameWithoutExtension(Application.ExecutablePath).Equals("Endfield", StringComparison.OrdinalIgnoreCase) || (args.Length == 1 && args[0] == "--bridge"))
                     return BridgeRuntime.Run();
                 bool created;

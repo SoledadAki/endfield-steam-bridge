@@ -24,14 +24,17 @@ namespace EndfieldSteamBridge
         public override string ToString() { return Name; }
         public static bool HasMarker(string path, string marker)
         {
+            if (String.IsNullOrEmpty(marker)) return false;
+            return HasBytes(path, Encoding.ASCII.GetBytes(marker));
+        }
+        internal static bool HasBytes(string path, byte[] needle)
+        {
             if (!File.Exists(path)) return false;
             // Inspect metadata strings only; never load launcher/game DLLs for detection.
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
-                if (stream.Length > 32 * 1024 * 1024) return false;
-                if (String.IsNullOrEmpty(marker)) return false;
+                if (stream.Length > 128 * 1024 * 1024) return false;
                 // Retain the partial match across reads, without decoding the whole executable.
-                var needle = Encoding.ASCII.GetBytes(marker);
                 var buffer = new byte[32768 + needle.Length];
                 int carry = 0, read;
                 while ((read = stream.Read(buffer, carry, 32768)) > 0)
@@ -45,7 +48,7 @@ namespace EndfieldSteamBridge
                         while (j < needle.Length && buffer[i + j] == needle[j]) j++;
                         if (j == needle.Length) return true;
                     }
-                    carry = Math.Min(marker.Length - 1, count);
+                    carry = Math.Min(needle.Length - 1, count);
                     Buffer.BlockCopy(buffer, count - carry, buffer, 0, carry);
                 }
                 return false;
